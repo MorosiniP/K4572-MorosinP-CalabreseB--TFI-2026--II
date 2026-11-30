@@ -14,7 +14,7 @@
 ## 1. Links de Acceso (Código y Tablero Interactivo)
 
 * **Repositorio de Código Fuente (GitHub):** https://github.com/MorosiniP/K4572-MorosinP-CalabreseB--TFI-2026--II.git
-* **Tablero de Control Interactivo en Vivo (Web App):** `[https://k4572-pablo-bruno-tfi-2026.streamlit.app/]`
+* **Tablero de Control Interactivo en Vivo (Web App):** `https://k4572-pablo-bruno-tfi-2026.streamlit.app/`
 * **Archivo principal de la simulación:** `app.py`
 
 ---

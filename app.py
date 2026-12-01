@@ -190,12 +190,13 @@ def crear_estado_simulacion() -> dict:
         "y_delay_buf": deque([0.0] * (delay_steps + 1), maxlen=delay_steps + 1),
         "rng_asfalto": np.random.default_rng(42),
         "t": [],
-        "r": [],      # Señal de referencia theta_i(t) = 0.0 m
-        "y": [],      # Posición real theta_o(t) [m]
-        "y_fb": [],   # Señal de retroalimentación medida por cámara R242 [m]
-        "e": [],      # Señal de error e(t) [m]
-        "u": [],      # Torque corrector EPS u(t) [Nm]
-        "p": [],      # Perturbación externa p(t)
+        "r": [],       # Señal de referencia theta_i(t) = 0.0 m
+        "y": [],       # Posición real theta_o(t) [m]
+        "y_fb": [],    # Señal de retroalimentación medida por cámara R242 [m]
+        "e": [],       # Señal de error e(t) [m]
+        "u_ctrl": [],  # Señal de salida del controlador PID (antes de saturación) [Nm]
+        "u": [],       # Torque corrector EPS saturado u(t) [Nm]
+        "p": [],       # Perturbación externa p(t)
         "hubo_desvio": False,
         "flag_ss_t": None,
         "flag_ss_err": None,
@@ -309,8 +310,7 @@ t_fin = col_t2.number_input(
     "t fin [s]",
     min_value=0.1,
     step=0.5,
-    key="t_fin",
-    disabled=es_peralte
+    key="t_fin"
 )
 
 st.sidebar.subheader("Sintonización PID")
@@ -371,11 +371,11 @@ tamano_graf = st.sidebar.radio(
     index=0
 )
 if tamano_graf == "Ajustar a pantalla (Compacta)":
-    alto_fig = 6.2
+    alto_fig = 6.6
 elif tamano_graf == "Mediana":
-    alto_fig = 8.0
+    alto_fig = 8.6
 else:
-    alto_fig = 10.5
+    alto_fig = 11.2
 
 pos_leyenda = st.sidebar.selectbox(
     "Ubicación de referencias (leyendas):",
@@ -451,6 +451,7 @@ def avanzar_paso():
 
     if k_step < delay_steps:
         e_k = 0.0
+        u_raw = 0.0
         u_k = 0.0
     else:
         e_k = r_k - y_medido
@@ -477,7 +478,7 @@ def avanzar_paso():
             sim["error_prev_d"] = e_k
             sim["t_ultimo_d"] = t_k
 
-        u_raw = (Kp * e_k) + sim["termino_i"] + sim["termino_d"]
+        u_raw = float((Kp * e_k) + sim["termino_i"] + sim["termino_d"])
         u_k = float(np.clip(u_raw, -torque_max, torque_max))
 
     if t_k >= t_inicio and abs(y_k) >= 0.005:
@@ -494,6 +495,7 @@ def avanzar_paso():
     sim["y"].append(y_k)
     sim["y_fb"].append(y_medido)
     sim["e"].append(e_k)
+    sim["u_ctrl"].append(u_raw)
     sim["u"].append(u_k)
     sim["p"].append(p_k)
 
@@ -619,13 +621,14 @@ def render_metrics_and_flags(idx_fin: int, es_final_finito: bool = False):
     )
 
 
-# --- CONFIGURACIÓN BASE DE GRÁFICAS (6 SUBPLOTS INDEPENDIENTES) ---
-fig, axs = plt.subplots(6, 1, figsize=(11, alto_fig), sharex=True)
+# --- CONFIGURACIÓN BASE DE GRÁFICAS (7 SUBPLOTS INDEPENDIENTES) ---
+fig, axs = plt.subplots(7, 1, figsize=(11, alto_fig), sharex=True)
 
 r_lim = 0.15
 y_lim = 0.36
 fb_lim = 0.36
 e_lim = 0.15
+uctrl_lim = 0.60
 u_lim = 0.60
 p_lim = 0.60
 
@@ -634,7 +637,7 @@ p_lim = 0.60
 (dot_r,) = axs[0].plot([], [], 'o', color='#111827', markersize=4.5)
 axs[0].set_xlim(0, T_total)
 axs[0].set_ylim(-r_lim, r_lim)
-axs[0].set_ylabel('Ref. [m]', fontsize=8.0, fontweight='bold')
+axs[0].set_ylabel('Ref. [m]', fontsize=7.8, fontweight='bold')
 axs[0].tick_params(labelsize=7.5)
 axs[0].grid(True, alpha=0.35, linestyle='--')
 
@@ -646,7 +649,7 @@ axs[1].axhspan(-banda_muerta, banda_muerta, color='green', alpha=0.15, label=f'B
 axs[1].axhline(0.30, color='red', linestyle=':', linewidth=1.1, label='Límite carril (±0.30 m)')
 axs[1].axhline(-0.30, color='red', linestyle=':', linewidth=1.1)
 axs[1].set_ylim(-y_lim, y_lim)
-axs[1].set_ylabel('Posición [m]', fontsize=8.0, fontweight='bold')
+axs[1].set_ylabel('Posición [m]', fontsize=7.8, fontweight='bold')
 axs[1].tick_params(labelsize=7.5)
 axs[1].grid(True, alpha=0.35, linestyle='--')
 
@@ -655,7 +658,7 @@ axs[1].grid(True, alpha=0.35, linestyle='--')
 (dot_fb,) = axs[2].plot([], [], 'o', color='#0d9488', markersize=4.5)
 axs[2].axhline(0.0, linestyle='--', color='black', linewidth=0.9, alpha=0.6)
 axs[2].set_ylim(-fb_lim, fb_lim)
-axs[2].set_ylabel('Retroalim. [m]', fontsize=8.0, fontweight='bold')
+axs[2].set_ylabel('Retroalim. [m]', fontsize=7.8, fontweight='bold')
 axs[2].tick_params(labelsize=7.5)
 axs[2].grid(True, alpha=0.35, linestyle='--')
 
@@ -664,33 +667,44 @@ axs[2].grid(True, alpha=0.35, linestyle='--')
 (dot_e,) = axs[3].plot([], [], 'o', color='#d62728', markersize=4.5)
 axs[3].axhline(0.0, linestyle='--', color='black', linewidth=0.9, alpha=0.6)
 axs[3].set_ylim(-e_lim, e_lim)
-axs[3].set_ylabel('Error [m]', fontsize=8.0, fontweight='bold')
+axs[3].set_ylabel('Error [m]', fontsize=7.8, fontweight='bold')
 axs[3].tick_params(labelsize=7.5)
 axs[3].grid(True, alpha=0.35, linestyle='--')
 
-# 5. Torque Corrector EPS
-(line_u,) = axs[4].plot([], [], label=r'Torque corrector EPS $u(t)$ [Nm]', color='#9467bd', linewidth=1.5)
-(dot_u,) = axs[4].plot([], [], 'o', color='#9467bd', markersize=4.5)
+# 5. Señal del Controlador PID (Salida cruda antes de saturación)
+(line_uctrl,) = axs[4].plot([], [], label=r'Señal controlador $u_{PID}(t)$ [Nm]', color='#2563eb', linewidth=1.5)
+(dot_uctrl,) = axs[4].plot([], [], 'o', color='#2563eb', markersize=4.5)
 axs[4].axhline(0.0, linestyle='--', color='black', linewidth=0.9, alpha=0.6)
-axs[4].set_ylim(-u_lim, u_lim)
-axs[4].set_ylabel('Torque [Nm]', fontsize=8.0, fontweight='bold')
+axs[4].axhline(torque_max, color='#dc2626', linestyle=':', linewidth=1.0, label=f'Saturación EPS (±{torque_max:.1f} Nm)')
+axs[4].axhline(-torque_max, color='#dc2626', linestyle=':', linewidth=1.0)
+axs[4].set_ylim(-uctrl_lim, uctrl_lim)
+axs[4].set_ylabel('Ctrl. PID [Nm]', fontsize=7.8, fontweight='bold')
 axs[4].tick_params(labelsize=7.5)
 axs[4].grid(True, alpha=0.35, linestyle='--')
 
-# 6. Intensidad de Perturbación Externa
-(line_p,) = axs[5].plot([], [], label=tipo_pert, color='#ff7f0e', linewidth=1.5)
-(dot_p,) = axs[5].plot([], [], 'o', color='#ff7f0e', markersize=4.5)
+# 6. Torque Corrector EPS (Salida del bloque actuador saturado)
+(line_u,) = axs[5].plot([], [], label=r'Torque corrector EPS $u(t)$ [Nm]', color='#9467bd', linewidth=1.5)
+(dot_u,) = axs[5].plot([], [], 'o', color='#9467bd', markersize=4.5)
 axs[5].axhline(0.0, linestyle='--', color='black', linewidth=0.9, alpha=0.6)
-axs[5].set_ylim(-p_lim, p_lim)
-axs[5].set_ylabel('Perturbación', fontsize=8.0, fontweight='bold')
-axs[5].set_xlabel('Tiempo [s]', fontsize=8.5, fontweight='bold')
+axs[5].set_ylim(-u_lim, u_lim)
+axs[5].set_ylabel('Torque [Nm]', fontsize=7.8, fontweight='bold')
 axs[5].tick_params(labelsize=7.5)
 axs[5].grid(True, alpha=0.35, linestyle='--')
 
-# Cursores verticales en los 6 gráficos
+# 7. Intensidad de Perturbación Externa
+(line_p,) = axs[6].plot([], [], label=tipo_pert, color='#ff7f0e', linewidth=1.5)
+(dot_p,) = axs[6].plot([], [], 'o', color='#ff7f0e', markersize=4.5)
+axs[6].axhline(0.0, linestyle='--', color='black', linewidth=0.9, alpha=0.6)
+axs[6].set_ylim(-p_lim, p_lim)
+axs[6].set_ylabel('Perturbación', fontsize=7.8, fontweight='bold')
+axs[6].set_xlabel('Tiempo [s]', fontsize=8.5, fontweight='bold')
+axs[6].tick_params(labelsize=7.5)
+axs[6].grid(True, alpha=0.35, linestyle='--')
+
+# Cursores verticales en los 7 gráficos
 vlines = [ax.axvline(0.0, color='#64748b', linestyle='-.', linewidth=0.9, alpha=0.6) for ax in axs]
 
-# Líneas de referencia para Flags (Estado Estable y Error = 0) en los 6 gráficos
+# Líneas de referencia para Flags (Estado Estable y Error = 0) en los 7 gráficos
 flag_ss_lines = [ax.axvline(0.0, color='#16a34a', linestyle='--', linewidth=1.1, alpha=0.8, visible=False) for ax in axs]
 flag_zero_lines = [ax.axvline(0.0, color='#0284c7', linestyle='--', linewidth=1.1, alpha=0.8, visible=False) for ax in axs]
 flag_ss_lines[3].set_label("Flag Estado Estable")
@@ -739,8 +753,8 @@ def actualizar_xticks(x_min: float, x_max: float, paso_forzado: float | None = N
         if all(abs(rv - tv) >= min_gap * 0.6 for tv in x_ticks):
             x_ticks.append(rv)
     x_ticks.sort()
-    axs[5].set_xticks(x_ticks)
-    axs[5].set_xticklabels([f"{tv:.2f}".rstrip('0').rstrip('.') for tv in x_ticks])
+    axs[6].set_xticks(x_ticks)
+    axs[6].set_xticklabels([f"{tv:.2f}".rstrip('0').rstrip('.') for tv in x_ticks])
 
 
 actualizar_xticks(0.0, T_total)
@@ -748,14 +762,14 @@ actualizar_xticks(0.0, T_total)
 # Configuración de referencias (leyendas) para no tapar los datos
 if pos_leyenda == "Exterior derecha (no tapa gráficos)":
     for ax in axs:
-        ax.legend(loc='center left', bbox_to_anchor=(1.01, 0.5), fontsize=7.0, frameon=True, facecolor='#fafafa', edgecolor='#dddddd')
-    plt.subplots_adjust(left=0.07, right=0.73, top=0.97, bottom=0.07, hspace=0.22)
+        ax.legend(loc='center left', bbox_to_anchor=(1.01, 0.5), fontsize=6.8, frameon=True, facecolor='#fafafa', edgecolor='#dddddd')
+    plt.subplots_adjust(left=0.07, right=0.73, top=0.97, bottom=0.06, hspace=0.22)
 elif pos_leyenda == "Superior":
     for ax in axs:
-        ax.legend(loc='lower left', bbox_to_anchor=(0.0, 1.02), ncol=3, fontsize=6.6, frameon=False)
-    plt.subplots_adjust(left=0.07, right=0.98, top=0.94, bottom=0.07, hspace=0.38)
+        ax.legend(loc='lower left', bbox_to_anchor=(0.0, 1.02), ncol=3, fontsize=6.5, frameon=False)
+    plt.subplots_adjust(left=0.07, right=0.98, top=0.94, bottom=0.06, hspace=0.40)
 else:
-    plt.subplots_adjust(left=0.07, right=0.98, top=0.97, bottom=0.07, hspace=0.22)
+    plt.subplots_adjust(left=0.07, right=0.98, top=0.97, bottom=0.06, hspace=0.22)
 
 
 def render_frame(
@@ -765,7 +779,7 @@ def render_frame(
     es_final_finito: bool = False,
     paso_xticks: float | None = None
 ):
-    global y_lim, fb_lim, e_lim, u_lim, p_lim
+    global y_lim, fb_lim, e_lim, uctrl_lim, u_lim, p_lim
 
     n_hist = len(sim["t"])
     if n_hist == 0:
@@ -779,6 +793,7 @@ def render_frame(
     y_arr = sim["y"][i_ini:i_fin]
     fb_arr = sim["y_fb"][i_ini:i_fin]
     e_arr = sim["e"][i_ini:i_fin]
+    uctrl_arr = sim["u_ctrl"][i_ini:i_fin]
     u_arr = sim["u"][i_ini:i_fin]
     p_arr = sim["p"][i_ini:i_fin]
 
@@ -786,6 +801,7 @@ def render_frame(
     line_y.set_data(t_arr, y_arr)
     line_fb.set_data(t_arr, fb_arr)
     line_e.set_data(t_arr, e_arr)
+    line_uctrl.set_data(t_arr, uctrl_arr)
     line_u.set_data(t_arr, u_arr)
     line_p.set_data(t_arr, p_arr)
 
@@ -807,6 +823,7 @@ def render_frame(
         y_req = max(0.36, max(abs(v) for v in y_arr) * 1.15)
         fb_req = max(0.36, max(abs(v) for v in fb_arr) * 1.15)
         e_req = max(0.15, max(abs(v) for v in e_arr) * 1.15)
+        uctrl_req = max(0.60, max(abs(v) for v in uctrl_arr) * 1.15)
         u_req = max(0.60, max(abs(v) for v in u_arr) * 1.15)
         p_req = max(0.60, max(abs(v) for v in p_arr) * 1.15)
 
@@ -819,12 +836,15 @@ def render_frame(
         if e_req > e_lim:
             e_lim = e_req
             axs[3].set_ylim(-e_lim, e_lim)
+        if uctrl_req > uctrl_lim:
+            uctrl_lim = uctrl_req
+            axs[4].set_ylim(-uctrl_lim, uctrl_lim)
         if u_req > u_lim:
             u_lim = u_req
-            axs[4].set_ylim(-u_lim, u_lim)
+            axs[5].set_ylim(-u_lim, u_lim)
         if p_req > p_lim:
             p_lim = p_req
-            axs[5].set_ylim(-p_lim, p_lim)
+            axs[6].set_ylim(-p_lim, p_lim)
 
     if mostrar_cursor and t_arr:
         t_cur = sim["t"][-1]
@@ -832,6 +852,7 @@ def render_frame(
         dot_y.set_data([t_cur], [sim["y"][-1]])
         dot_fb.set_data([t_cur], [sim["y_fb"][-1]])
         dot_e.set_data([t_cur], [sim["e"][-1]])
+        dot_uctrl.set_data([t_cur], [sim["u_ctrl"][-1]])
         dot_u.set_data([t_cur], [sim["u"][-1]])
         dot_p.set_data([t_cur], [sim["p"][-1]])
         for vl in vlines:
@@ -842,6 +863,7 @@ def render_frame(
         dot_y.set_data([], [])
         dot_fb.set_data([], [])
         dot_e.set_data([], [])
+        dot_uctrl.set_data([], [])
         dot_u.set_data([], [])
         dot_p.set_data([], [])
         for vl in vlines:
@@ -868,16 +890,17 @@ def render_plotly_interactivo(x_min: float, x_max: float, es_final_finito: bool 
     y_all = sim["y"]
     fb_all = sim["y_fb"]
     e_all = sim["e"]
+    uctrl_all = sim["u_ctrl"]
     u_all = sim["u"]
     p_all = sim["p"]
 
-    altura_px = 680 if tamano_graf == "Ajustar a pantalla (Compacta)" else (860 if tamano_graf == "Mediana" else 1100)
+    altura_px = 760 if tamano_graf == "Ajustar a pantalla (Compacta)" else (960 if tamano_graf == "Mediana" else 1220)
 
     fig_p = make_subplots(
-        rows=6,
+        rows=7,
         cols=1,
         shared_xaxes=True,
-        vertical_spacing=0.04
+        vertical_spacing=0.035
     )
 
     # 1. Valor de Referencia
@@ -911,20 +934,28 @@ def render_plotly_interactivo(x_min: float, x_max: float, es_final_finito: bool 
         row=4, col=1
     )
 
-    # 5. Torque Corrector EPS
+    # 5. Señal del Controlador PID (antes de saturación)
+    fig_p.add_hline(y=torque_max, line_dash="dot", line_color="#dc2626", line_width=1.1, row=5, col=1)
+    fig_p.add_hline(y=-torque_max, line_dash="dot", line_color="#dc2626", line_width=1.1, row=5, col=1)
     fig_p.add_trace(
-        go.Scatter(x=t_all, y=u_all, name="Torque EPS u(t) [Nm]", line=dict(color="#9467bd", width=1.8)),
+        go.Scatter(x=t_all, y=uctrl_all, name="Señal controlador u_PID(t) [Nm]", line=dict(color="#2563eb", width=1.8)),
         row=5, col=1
     )
 
-    # 6. Perturbación Externa
+    # 6. Torque Corrector EPS (saturado)
     fig_p.add_trace(
-        go.Scatter(x=t_all, y=p_all, name=tipo_pert, line=dict(color="#ff7f0e", width=1.8)),
+        go.Scatter(x=t_all, y=u_all, name="Torque EPS u(t) [Nm]", line=dict(color="#9467bd", width=1.8)),
         row=6, col=1
     )
 
+    # 7. Perturbación Externa
+    fig_p.add_trace(
+        go.Scatter(x=t_all, y=p_all, name=tipo_pert, line=dict(color="#ff7f0e", width=1.8)),
+        row=7, col=1
+    )
+
     # Líneas verticales de referencia (t_inicio, t_fin, flags)
-    for row_idx in range(1, 7):
+    for row_idx in range(1, 8):
         fig_p.add_vline(x=t_inicio, line_dash="dot", line_color="rgba(255,127,14,0.65)", line_width=1, row=row_idx, col=1)
         if not es_peralte:
             fig_p.add_vline(x=t_fin, line_dash="dot", line_color="rgba(255,127,14,0.65)", line_width=1, row=row_idx, col=1)
@@ -949,12 +980,13 @@ def render_plotly_interactivo(x_min: float, x_max: float, es_final_finito: bool 
     fig_p.update_yaxes(title_text="Posición [m]", row=2, col=1, **estilo_eje)
     fig_p.update_yaxes(title_text="Retroalim. [m]", row=3, col=1, **estilo_eje)
     fig_p.update_yaxes(title_text="Error [m]", row=4, col=1, **estilo_eje)
-    fig_p.update_yaxes(title_text="Torque [Nm]", row=5, col=1, **estilo_eje)
-    fig_p.update_yaxes(title_text="Perturbación", row=6, col=1, **estilo_eje)
+    fig_p.update_yaxes(title_text="Ctrl. PID [Nm]", row=5, col=1, **estilo_eje)
+    fig_p.update_yaxes(title_text="Torque [Nm]", row=6, col=1, **estilo_eje)
+    fig_p.update_yaxes(title_text="Perturbación", row=7, col=1, **estilo_eje)
 
-    for row_idx in range(1, 6):
+    for row_idx in range(1, 7):
         fig_p.update_xaxes(range=[x_min, x_max], row=row_idx, col=1, **estilo_eje)
-    fig_p.update_xaxes(title_text="Tiempo [s]", range=[x_min, x_max], row=6, col=1, **estilo_eje)
+    fig_p.update_xaxes(title_text="Tiempo [s]", range=[x_min, x_max], row=7, col=1, **estilo_eje)
 
     mostrar_leyenda = (pos_leyenda != "Ocultar")
     leyenda_cfg = (
@@ -986,7 +1018,7 @@ def render_plotly_interactivo(x_min: float, x_max: float, es_final_finito: bool 
     fig_p.update_layout(
         template="plotly_white",
         height=altura_px,
-        margin=dict(l=60, r=20 if pos_leyenda != "Exterior derecha (no tapa gráficos)" else 195, t=35, b=45),
+        margin=dict(l=60, r=20 if pos_leyenda != "Exterior derecha (no tapa gráficos)" else 205, t=35, b=45),
         plot_bgcolor="#ffffff",
         paper_bgcolor="#ffffff",
         font=dict(color="#000000", size=11),

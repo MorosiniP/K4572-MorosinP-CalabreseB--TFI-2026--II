@@ -258,16 +258,19 @@ def reiniciar_simulacion(correr: bool = True):
     st.session_state["sim_running"] = correr
     st.session_state.pop("ventana_inicio_slider", None)
     st.session_state.pop("ver_todo_chk", None)
+    st.session_state["grafico_detalle_sel"] = "Todos (7)"
 
 
 def pausar_simulacion():
     st.session_state["sim_running"] = False
     st.session_state["ver_todo_chk"] = True
     st.session_state["ventana_inicio_slider"] = 0.0
+    st.session_state["grafico_detalle_sel"] = "Todos (7)"
 
 
 def reanudar_simulacion():
     st.session_state["sim_running"] = True
+    st.session_state["grafico_detalle_sel"] = "Todos (7)"
 
 
 def restaurar_caso_1():
@@ -647,10 +650,11 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-# Contenedores dinámicos (Métricas -> Flags de régimen -> Aviso de falla -> Gráficas -> Navegador temporal al pausar)
+# Contenedores dinámicos (Métricas -> Flags de régimen -> Aviso de falla -> Selector de detalle en pausa -> Gráficas)
 metrics_placeholder = st.empty()
 flags_placeholder = st.empty()
 falla_placeholder = st.empty()
+selector_placeholder = st.empty()
 plot_placeholder = st.empty()
 
 
@@ -805,7 +809,7 @@ p_lim = 0.60
 (dot_r,) = axs[0].plot([], [], 'o', color='#111827', markersize=4.5)
 axs[0].set_xlim(0, T_total)
 axs[0].set_ylim(-r_lim, r_lim)
-axs[0].set_ylabel(r'Ref. $\theta_i[kT]$ [m]', fontsize=7.4, fontweight='bold')
+axs[0].set_ylabel('Ref. [m]', fontsize=7.8, fontweight='bold')
 axs[0].tick_params(labelsize=7.5)
 axs[0].grid(True, alpha=0.35, linestyle='--')
 
@@ -817,16 +821,16 @@ axs[1].axhspan(-banda_muerta, banda_muerta, color='green', alpha=0.15, label=f'Z
 axs[1].axhline(0.30, color='red', linestyle=':', linewidth=1.1, label='Límite carril (±0.30 m)')
 axs[1].axhline(-0.30, color='red', linestyle=':', linewidth=1.1)
 axs[1].set_ylim(-y_lim, y_lim)
-axs[1].set_ylabel(r'Posición $\theta_o(t)$ [m]', fontsize=7.4, fontweight='bold')
+axs[1].set_ylabel('Posición [m]', fontsize=7.8, fontweight='bold')
 axs[1].tick_params(labelsize=7.5)
 axs[1].grid(True, alpha=0.35, linestyle='--')
 
 # 3. Señal de Retroalimentación (Medida por Cámara R242)
-(line_fb,) = axs[2].plot([], [], label=r'Retroalimentación $b[kT]$ [m]', color='#0d9488', linewidth=1.6)
+(line_fb,) = axs[2].plot([], [], label=r'Retroalimentación $[kT]$ [m]', color='#0d9488', linewidth=1.6)
 (dot_fb,) = axs[2].plot([], [], 'o', color='#0d9488', markersize=4.5)
 axs[2].axhline(0.0, linestyle='--', color='black', linewidth=0.9, alpha=0.6)
 axs[2].set_ylim(-fb_lim, fb_lim)
-axs[2].set_ylabel(r'Retroalim. $b[kT]$ [m]', fontsize=7.4, fontweight='bold')
+axs[2].set_ylabel('Retroalim. [m]', fontsize=7.8, fontweight='bold')
 axs[2].tick_params(labelsize=7.5)
 axs[2].grid(True, alpha=0.35, linestyle='--')
 
@@ -835,7 +839,7 @@ axs[2].grid(True, alpha=0.35, linestyle='--')
 (dot_e,) = axs[3].plot([], [], 'o', color='#d62728', markersize=4.5)
 axs[3].axhline(0.0, linestyle='--', color='black', linewidth=0.9, alpha=0.6)
 axs[3].set_ylim(-e_lim, e_lim)
-axs[3].set_ylabel(r'Error $e[kT]$ [m]', fontsize=7.4, fontweight='bold')
+axs[3].set_ylabel('Error [m]', fontsize=7.8, fontweight='bold')
 axs[3].tick_params(labelsize=7.5)
 axs[3].grid(True, alpha=0.35, linestyle='--')
 
@@ -846,7 +850,7 @@ axs[4].axhline(0.0, linestyle='--', color='black', linewidth=0.9, alpha=0.6)
 axs[4].axhline(torque_max, color='#dc2626', linestyle=':', linewidth=1.0, label=f'Saturación EPS (±{torque_max:.1f} Nm)')
 axs[4].axhline(-torque_max, color='#dc2626', linestyle=':', linewidth=1.0)
 axs[4].set_ylim(-uctrl_lim, uctrl_lim)
-axs[4].set_ylabel('Ctrl. PID [Nm]', fontsize=7.4, fontweight='bold')
+axs[4].set_ylabel('Ctrl. PID [Nm]', fontsize=7.8, fontweight='bold')
 axs[4].tick_params(labelsize=7.5)
 axs[4].grid(True, alpha=0.35, linestyle='--')
 
@@ -855,7 +859,7 @@ axs[4].grid(True, alpha=0.35, linestyle='--')
 (dot_u,) = axs[5].plot([], [], 'o', color='#9467bd', markersize=4.5)
 axs[5].axhline(0.0, linestyle='--', color='black', linewidth=0.9, alpha=0.6)
 axs[5].set_ylim(-u_lim, u_lim)
-axs[5].set_ylabel(r'Torque $u(t)$ [Nm]', fontsize=7.4, fontweight='bold')
+axs[5].set_ylabel('Torque [Nm]', fontsize=7.8, fontweight='bold')
 axs[5].tick_params(labelsize=7.5)
 axs[5].grid(True, alpha=0.35, linestyle='--')
 
@@ -865,7 +869,7 @@ etiqueta_pert = f"Perturbación θd(t): {tipo_pert} (FALLA: t fin → ∞)" if p
 (dot_p,) = axs[6].plot([], [], 'o', color='#ff7f0e', markersize=4.5)
 axs[6].axhline(0.0, linestyle='--', color='black', linewidth=0.9, alpha=0.6)
 axs[6].set_ylim(-p_lim, p_lim)
-axs[6].set_ylabel(r'Perturb. $\theta_d(t)$', fontsize=7.4, fontweight='bold')
+axs[6].set_ylabel('Perturbación', fontsize=7.8, fontweight='bold')
 axs[6].set_xlabel('Tiempo [s]', fontsize=8.5, fontweight='bold')
 axs[6].tick_params(labelsize=7.5)
 axs[6].grid(True, alpha=0.35, linestyle='--')
@@ -1161,7 +1165,7 @@ def render_plotly_interactivo(x_min: float, x_max: float, es_final_finito: bool 
 
     # 3. Señal de Retroalimentación
     fig_p.add_trace(
-        go.Scatter(x=t_all, y=fb_all, name="Retroalimentación b[kT] [m]", line=dict(color="#0d9488", width=1.8)),
+        go.Scatter(x=t_all, y=fb_all, name="Retroalimentación [kT] [m]", line=dict(color="#0d9488", width=1.8)),
         row=3, col=1
     )
 
@@ -1261,13 +1265,13 @@ def render_plotly_interactivo(x_min: float, x_max: float, es_final_finito: bool 
 
     # fixedrange=True en eje Y: al usar la rueda del mouse o arrastrar, solo se hace zoom/desplazamiento
     # en el eje del tiempo (X), manteniendo los 7 ejes Y siempre proporcionados y centrados.
-    fig_p.update_yaxes(title_text="Ref. θi[kT] [m]", range=[-0.15, 0.15], fixedrange=True, row=1, col=1, **estilo_eje)
-    fig_p.update_yaxes(title_text="Posición θo(t) [m]", range=[-y_range_p, y_range_p], fixedrange=True, row=2, col=1, **estilo_eje)
-    fig_p.update_yaxes(title_text="Retroalim. b[kT] [m]", range=[-fb_range_p, fb_range_p], fixedrange=True, row=3, col=1, **estilo_eje)
-    fig_p.update_yaxes(title_text="Error e[kT] [m]", range=[-e_range_p, e_range_p], fixedrange=True, row=4, col=1, **estilo_eje)
+    fig_p.update_yaxes(title_text="Ref. [m]", range=[-0.15, 0.15], fixedrange=True, row=1, col=1, **estilo_eje)
+    fig_p.update_yaxes(title_text="Posición [m]", range=[-y_range_p, y_range_p], fixedrange=True, row=2, col=1, **estilo_eje)
+    fig_p.update_yaxes(title_text="Retroalim. [m]", range=[-fb_range_p, fb_range_p], fixedrange=True, row=3, col=1, **estilo_eje)
+    fig_p.update_yaxes(title_text="Error [m]", range=[-e_range_p, e_range_p], fixedrange=True, row=4, col=1, **estilo_eje)
     fig_p.update_yaxes(title_text="Ctrl. PID [Nm]", range=[-uctrl_range_p, uctrl_range_p], fixedrange=True, row=5, col=1, **estilo_eje)
-    fig_p.update_yaxes(title_text="Torque u(t) [Nm]", range=[-u_range_p, u_range_p], fixedrange=True, row=6, col=1, **estilo_eje)
-    fig_p.update_yaxes(title_text="Perturb. θd(t)", range=[-p_range_p, p_range_p], fixedrange=True, row=7, col=1, **estilo_eje)
+    fig_p.update_yaxes(title_text="Torque [Nm]", range=[-u_range_p, u_range_p], fixedrange=True, row=6, col=1, **estilo_eje)
+    fig_p.update_yaxes(title_text="Perturbación", range=[-p_range_p, p_range_p], fixedrange=True, row=7, col=1, **estilo_eje)
 
     for row_idx in range(1, 7):
         fig_p.update_xaxes(range=[max(0.0, x_min), x_max], minallowed=0.0, showticklabels=True, row=row_idx, col=1, **estilo_eje)
@@ -1323,6 +1327,164 @@ def render_plotly_interactivo(x_min: float, x_max: float, es_final_finito: bool 
     )
 
 
+OPCIONES_DETALLE_GRAF = [
+    "Todos (7)",
+    "Referencia",
+    "Posición",
+    "Retroalimentación",
+    "Error",
+    "Ctrl. PID",
+    "Torque",
+    "Perturbación",
+]
+
+
+def render_plotly_individual(seleccion: str, x_min: float, x_max: float, es_final_finito: bool = False):
+    if not PLOTLY_DISPONIBLE:
+        render_frame(x_min, x_max, mostrar_cursor=False, es_final_finito=es_final_finito)
+        return
+
+    n_hist = len(sim["t"])
+    if n_hist == 0:
+        return
+
+    t_all = sim["t"]
+    mapa_senales = {
+        "Referencia": (sim["r"], "Referencia θi[kT] = 0 [m]", "Ref. [m]", "#111827", 0.15),
+        "Posición": (sim["y"], "Posición real θo(t) [m]", "Posición [m]", "#1f77b4", 0.02),
+        "Retroalimentación": (sim["y_fb"], "Retroalimentación [kT] [m]", "Retroalim. [m]", "#0d9488", 0.02),
+        "Error": (sim["e"], "Error e[kT] [m]", "Error [m]", "#d62728", 0.02),
+        "Ctrl. PID": (sim["u_ctrl"], "Mando PID u_PID[kT] [Nm]", "Ctrl. PID [Nm]", "#2563eb", 0.15),
+        "Torque": (sim["u"], "Torque EPS u(t) [Nm]", "Torque [Nm]", "#9467bd", 0.15),
+        "Perturbación": (sim["p"], etiqueta_pert, "Perturbación", "#ff7f0e", 0.20),
+    }
+
+    datos, nombre_traza, titulo_y, color_traza, piso_y = mapa_senales[seleccion]
+
+    i_ini_p = max(0, int(np.floor(x_min / dt)) - 1)
+    i_fin_p = min(n_hist, int(np.ceil(x_max / dt)) + 2)
+    seg = datos[i_ini_p:i_fin_p] or datos
+    y_min_seg = min(seg)
+    y_max_seg = max(seg)
+    amplitud = max(y_max_seg - y_min_seg, piso_y)
+    margen = amplitud * 0.18
+    rango_y = [y_min_seg - margen, y_max_seg + margen]
+
+    fig_ind = go.Figure()
+
+    if seleccion == "Posición":
+        fig_ind.add_hrect(
+            y0=-banda_muerta,
+            y1=banda_muerta,
+            fillcolor="rgba(34, 197, 94, 0.14)",
+            line_width=0,
+        )
+        fig_ind.add_hline(y=0.0, line_dash="dash", line_color="black", line_width=1)
+        fig_ind.add_hline(y=0.30, line_dash="dot", line_color="red", line_width=1.2)
+        fig_ind.add_hline(y=-0.30, line_dash="dot", line_color="red", line_width=1.2)
+    elif seleccion == "Ctrl. PID":
+        fig_ind.add_hline(y=0.0, line_dash="dash", line_color="black", line_width=1)
+        fig_ind.add_hline(y=torque_max, line_dash="dot", line_color="#dc2626", line_width=1.1)
+        fig_ind.add_hline(y=-torque_max, line_dash="dot", line_color="#dc2626", line_width=1.1)
+    else:
+        fig_ind.add_hline(y=0.0, line_dash="dash", line_color="black", line_width=1)
+
+    fig_ind.add_trace(
+        go.Scatter(
+            x=t_all,
+            y=datos,
+            name=nombre_traza,
+            line=dict(color=color_traza, width=2.4),
+            hovertemplate="t = %{x:.2f} s<br>Valor = %{y:.5f}<extra></extra>",
+        )
+    )
+
+    es_guiado_p = (sim.get("falla_tipo") == "guiado")
+    color_falla_p = "#d97706" if es_guiado_p else "#dc2626"
+
+    fig_ind.add_vline(x=t_inicio, line_dash="dot", line_color="rgba(255,127,14,0.75)", line_width=1.2)
+    if t_fin_eff is not None:
+        fig_ind.add_vline(x=t_fin_eff, line_dash="dot", line_color="rgba(255,127,14,0.75)", line_width=1.2)
+    if sim["flag_ss_t"] is not None:
+        fig_ind.add_vline(x=sim["flag_ss_t"], line_dash="dash", line_color="#16a34a", line_width=1.4)
+    if sim["flag_zero_t"] is not None:
+        fig_ind.add_vline(x=sim["flag_zero_t"], line_dash="dash", line_color="#0284c7", line_width=1.4)
+    if sim["flag_falla_t"] is not None:
+        fig_ind.add_vline(x=sim["flag_falla_t"], line_dash="solid", line_color=color_falla_p, line_width=1.8)
+        txt_p = (
+            f"<b>FALLA DE GUIADO / INESTABILIDAD (t = {sim['flag_falla_t']:.2f} s)</b>"
+            if es_guiado_p
+            else f"<b>FALLA: PERTURBACIÓN ∞ (t = {sim['flag_falla_t']:.2f} s)</b>"
+        )
+        fig_ind.add_annotation(
+            x=0.99,
+            y=0.96,
+            xref="paper",
+            yref="paper",
+            text=txt_p,
+            showarrow=False,
+            xanchor="right",
+            yanchor="top",
+            bgcolor="#fffbeb" if es_guiado_p else "#fef2f2",
+            bordercolor=color_falla_p,
+            borderwidth=1.5,
+            borderpad=4,
+            font=dict(color="#92400e" if es_guiado_p else "#991b1b", size=11.5),
+        )
+
+    estilo_eje = dict(
+        gridcolor="#cbd5e1",
+        griddash="dot",
+        showline=True,
+        linecolor="#64748b",
+        linewidth=1,
+        mirror=True,
+        tickfont=dict(color="#000000", size=11),
+        title_font=dict(color="#000000", size=12),
+        zerolinecolor="#94a3b8",
+    )
+
+    # En vista individual: zoom libre en ambos ejes (X e Y) con la rueda del mouse para inspeccionar en máximo detalle
+    fig_ind.update_xaxes(
+        title_text="Tiempo [s]",
+        range=[max(0.0, x_min), x_max],
+        minallowed=0.0,
+        **estilo_eje,
+    )
+    fig_ind.update_yaxes(
+        title_text=titulo_y,
+        range=rango_y,
+        fixedrange=False,
+        **estilo_eje,
+    )
+
+    fig_ind.update_layout(
+        template="plotly_white",
+        title=dict(
+            text=f"Vista ampliada en detalle: {nombre_traza} (zoom libre X e Y con rueda del mouse; doble clic restablece)",
+            font=dict(color="#0f172a", size=13),
+            x=0.01,
+        ),
+        height=520,
+        margin=dict(l=75, r=25, t=48, b=48),
+        plot_bgcolor="#ffffff",
+        paper_bgcolor="#ffffff",
+        font=dict(color="#000000", size=11),
+        dragmode="pan",
+        hovermode="x unified",
+        hoverlabel=dict(bgcolor="#ffffff", bordercolor="#64748b", font=dict(color="#000000", size=11.5)),
+        showlegend=False,
+    )
+
+    render_metrics_and_flags(idx_fin=n_hist, es_final_finito=es_final_finito)
+    plot_placeholder.plotly_chart(
+        fig_ind,
+        theme=None,
+        use_container_width=True,
+        config={"scrollZoom": True, "displaylogo": False},
+    )
+
+
 # --- EJECUCIÓN DE LA SIMULACIÓN O NAVEGACIÓN EN PAUSA ---
 config_vel = {
     "Muy lenta": (20, 0.18),
@@ -1334,6 +1496,7 @@ paso_muestras, pausa_seg = config_vel[velocidad_anim]
 
 if simulacion_infinita:
     if st.session_state["sim_running"]:
+        selector_placeholder.empty()
         st.sidebar.success("Simulando en tiempo real — presione **Frenar** para pausar y recorrer el historial.")
         while len(sim["t"]) < MAX_SAMPLES and not sim.get("falla_desborde", False):
             for _ in range(paso_muestras):
@@ -1347,10 +1510,30 @@ if simulacion_infinita:
             st.session_state["sim_running"] = False
             st.rerun()
     else:
-        st.sidebar.info("Simulación detenida — utilice el deslizador debajo del gráfico para recorrer el historial.")
+        st.sidebar.info("Simulación detenida — seleccione un gráfico arriba para ampliarlo en detalle o use los controles inferiores.")
         if not sim["t"]:
             avanzar_paso()
         t_max = sim["t"][-1]
+
+        if "grafico_detalle_sel" not in st.session_state or st.session_state["grafico_detalle_sel"] not in OPCIONES_DETALLE_GRAF:
+            st.session_state["grafico_detalle_sel"] = "Todos (7)"
+
+        with selector_placeholder.container():
+            if hasattr(st, "segmented_control"):
+                sel_graf = st.segmented_control(
+                    "Ampliar gráfico individual en detalle (zoom libre X e Y):",
+                    options=OPCIONES_DETALLE_GRAF,
+                    key="grafico_detalle_sel",
+                )
+                if sel_graf is None:
+                    sel_graf = "Todos (7)"
+            else:
+                sel_graf = st.radio(
+                    "Ampliar gráfico individual en detalle:",
+                    options=OPCIONES_DETALLE_GRAF,
+                    horizontal=True,
+                    key="grafico_detalle_sel",
+                )
 
         # Controles de navegación temporal debajo del gráfico (con zoom por rueda del mouse en el gráfico)
         max_inicio = max(0.0, round(t_max - T_total, 2))
@@ -1439,7 +1622,10 @@ if simulacion_infinita:
             )
             x_max_vista = x_min_vista + T_total
 
-        render_plotly_interactivo(x_min_vista, x_max_vista)
+        if sel_graf == "Todos (7)":
+            render_plotly_interactivo(x_min_vista, x_max_vista)
+        else:
+            render_plotly_individual(sel_graf, x_min_vista, x_max_vista)
 else:
     n_total = int(round(T_total / dt))
     if len(sim["t"]) < n_total and (st.session_state["sim_running"] or not animar_evolucion):

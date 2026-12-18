@@ -115,6 +115,46 @@ st.markdown("""
     color: #000000 !important;
 }
 
+/* Alerta institucional de falla por perturbación infinita (rojo) */
+.falla-banner {
+    background-color: #fef2f2;
+    border: 2px solid #dc2626;
+    border-left: 6px solid #991b1b;
+    border-radius: 6px;
+    padding: 8px 14px;
+    margin-bottom: 8px;
+    color: #7f1d1d !important;
+    font-size: 0.84rem;
+    font-weight: 600;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.falla-banner strong {
+    color: #991b1b !important;
+    font-weight: 800;
+}
+
+/* Alerta institucional de falla de guiado / inestabilidad en perturbación acotada (ámbar) */
+.falla-banner-guiado {
+    background-color: #fffbeb;
+    border: 2px solid #d97706;
+    border-left: 6px solid #b45309;
+    border-radius: 6px;
+    padding: 8px 14px;
+    margin-bottom: 8px;
+    color: #78350f !important;
+    font-size: 0.84rem;
+    font-weight: 600;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.falla-banner-guiado strong {
+    color: #92400e !important;
+    font-weight: 800;
+}
+
 /* Reducir espacio entre elementos */
 div[data-testid="stVerticalBlock"] > div {
     gap: 0.4rem !important;
@@ -135,8 +175,7 @@ TIPOS_PERTURBACION = [
     "Viento lateral (Crosswinds)",
     "Peralte o pendiente transversal de la calzada",
     "Irregularidades del asfalto",
-    "Intervención del conductor",
-    "Viento Acelerado"
+    "Viento Acelerado",
 ]
 
 # --- VALORES NOMINALES POR DEFECTO (CASO 1) ---
@@ -145,8 +184,8 @@ VALORES_CASO_1 = {
     "tipo_pert": "Viento lateral (Crosswinds)",
     "amp_pert": 0.45,
     "slider_pert": 0.45,
-    "t_inicio": 2.0,
-    "t_fin": 5.0,
+    "t_inicio": 4.0,
+    "t_fin": 7.0,
     "dt_d": 0.01,
     "dt_i": 0.03,
     "Kp1": 0.25,
@@ -155,7 +194,8 @@ VALORES_CASO_1 = {
     "Ki": 0.25,
     "Kd": 1.1,
     "banda_muerta": 0.08,
-    "T_total": 10.0,
+    "T_total": 5.0,
+    "transitorio_arranque": True,
 }
 
 # Inicializar session_state si no existe o si cambió de versión
@@ -172,10 +212,14 @@ if "sim_running" not in st.session_state:
 
 def crear_estado_simulacion() -> dict:
     delay_steps = int(round(tau_cam / dt))
+    # Pequeña condición inicial de orientación (encendido/acople del vehículo al carril)
+    # para reflejar la oscilación del estado transitorio inicial antes de la perturbación.
+    usar_arranque = bool(st.session_state.get("transitorio_arranque", True))
+    psi_inicial = 0.035 if usar_arranque else 0.0
     return {
         "k_step": 0,
         "y_k": 0.0,
-        "psi_k": 0.0,
+        "psi_k": psi_inicial,
         "delta_k": 0.0,
         "integral_e": 0.0,
         "error_prev_d": 0.0,
@@ -201,6 +245,11 @@ def crear_estado_simulacion() -> dict:
         "flag_ss_t": None,
         "flag_ss_err": None,
         "flag_zero_t": None,
+        "pasos_divergencia": 0,
+        "flag_falla_t": None,
+        "falla_tipo": None,      # "infinita" | "guiado"
+        "falla_motivo": None,
+        "falla_desborde": False,
     }
 
 
@@ -265,6 +314,12 @@ vx = vx_kmh / 3.6  # Conversión a m/s
 if vx_kmh < 65:
     st.sidebar.warning("Velocidad < 65 km/h: En el vehículo real (SSP 516), el sistema pasa a estado PASIVO.")
 
+transitorio_arranque = st.sidebar.checkbox(
+    "Mostrar transitorio inicial de arranque",
+    key="transitorio_arranque",
+    help="Refleja la pequeña oscilación inicial al encender y acoplar el vehículo al carril antes de la perturbación."
+)
+
 st.sidebar.subheader("Perturbaciones Externas")
 tipo_pert = st.sidebar.selectbox(
     "Tipo de perturbación",
@@ -273,11 +328,10 @@ tipo_pert = st.sidebar.selectbox(
 )
 
 descripciones_pert = {
-    "Viento lateral (Crosswinds)": "Ráfaga lateral temporal (pulso) entre t inicio y t fin.",
+    "Viento lateral (Crosswinds)": "Ráfaga lateral temporal (pulso) entre t inicio y t fin, o sostenida si t fin queda vacío.",
     "Peralte o pendiente transversal de la calzada": "Inclinación lateral constante (escalón) a partir de t inicio.",
-    "Irregularidades del asfalto": "Baches y ondulaciones de la calzada con vibraciones entre t inicio y t fin.",
-    "Intervención del conductor": "Empuje o maniobra externa en el volante (impulso suave) entre t inicio y t fin.",
-    "Viento Acelerado": "Ráfaga lateral (parábola) entre t inicio y t fin.",
+    "Irregularidades del asfalto": "Baches y ondulaciones de la calzada con vibraciones a partir de t inicio.",
+    "Viento Acelerado": "Ráfaga lateral creciente (parábola) a partir de t inicio; sin t fin crece hacia infinito (falla).",
 }
 st.sidebar.caption(descripciones_pert[tipo_pert])
 
@@ -307,11 +361,17 @@ t_inicio = col_t1.number_input(
     key="t_inicio"
 )
 t_fin = col_t2.number_input(
-    "t fin [s]",
+    "t fin [s] (vacío = ∞)",
     min_value=0.1,
     step=0.5,
-    key="t_fin"
+    value=None,
+    placeholder="Sin fin (∞)",
+    key="t_fin",
+    help="Deje vacío este campo para simular una perturbación permanente hacia infinito (replicar una falla)."
 )
+pert_sin_fin = (t_fin is None)
+if pert_sin_fin:
+    st.sidebar.caption("Modo falla / perturbación sostenida activo: sin instante de finalización (t fin → ∞).")
 
 st.sidebar.subheader("Sintonización PID")
 Kp1 = st.sidebar.number_input("Kp Nominal [Nm/m]", min_value=0.0, max_value=20.0, step=0.1, key="Kp1")
@@ -326,7 +386,7 @@ dt_d = col_dt2.number_input("dt Derivativo [s]", min_value=0.01, max_value=1.0, 
 
 st.sidebar.subheader("Restricciones y Horizonte Temporal")
 banda_muerta = st.sidebar.number_input(
-    "Banda muerta [m] (0.00 = modelo lineal ideal)",
+    "Umbral de error admisible [m]",
     min_value=0.0,
     max_value=0.20,
     step=0.01,
@@ -336,9 +396,9 @@ banda_muerta = st.sidebar.number_input(
 simulacion_infinita = st.sidebar.checkbox("Simulación infinita (continua)", value=True)
 T_total = st.sidebar.number_input(
     "Ventana de tiempo visible [s]" if simulacion_infinita else "Horizonte temporal T_total [s]",
-    min_value=5.0,
+    min_value=2.0,
     max_value=40.0,
-    step=5.0,
+    step=1.0,
     key="T_total"
 )
 
@@ -366,16 +426,24 @@ st.sidebar.button(
 )
 
 tamano_graf = st.sidebar.radio(
-    "Escala de gráficas:",
+    "Tamaño de gráficas:",
     ["Ajustar a pantalla (Compacta)", "Mediana", "Ampliada"],
     index=0
 )
 if tamano_graf == "Ajustar a pantalla (Compacta)":
-    alto_fig = 6.6
+    alto_fig = 7.8
 elif tamano_graf == "Mediana":
-    alto_fig = 8.6
+    alto_fig = 9.8
 else:
-    alto_fig = 11.2
+    alto_fig = 12.4
+
+escala_y_pos = st.sidebar.radio(
+    "Escala eje Y (Posición):",
+    ["Automática (máximo detalle)", "Fija al carril (±0.36 m)"],
+    index=0,
+    help="En modo automático ajusta la escala vertical a la amplitud real de la curva para apreciar mejor el movimiento."
+)
+auto_y_pos = (escala_y_pos == "Automática (máximo detalle)")
 
 pos_leyenda = st.sidebar.selectbox(
     "Ubicación de referencias (leyendas):",
@@ -386,7 +454,8 @@ pos_leyenda = st.sidebar.selectbox(
 # --- DETECCIÓN DE CAMBIO DE PARÁMETROS FÍSICOS ---
 firma_params = (
     vx_kmh, tipo_pert, amp_pert, t_inicio, t_fin,
-    Kp1, Kp2, Kp3, Ki, Kd, banda_muerta, dt_d, dt_i, simulacion_infinita
+    Kp1, Kp2, Kp3, Ki, Kd, banda_muerta, dt_d, dt_i,
+    simulacion_infinita, transitorio_arranque
 )
 if "firma_params" not in st.session_state:
     st.session_state["firma_params"] = firma_params
@@ -401,18 +470,27 @@ if "sim_state" not in st.session_state:
 
 sim = st.session_state["sim_state"]
 delay_steps = int(round(tau_cam / dt))
-t_fin_eff = max(t_fin, t_inicio + 0.1)
-dur_pert = t_fin_eff - t_inicio
-t_min_ss = (t_inicio + 0.5) if es_peralte else (t_fin_eff + 0.5)
+t_fin_eff = None if pert_sin_fin else max(float(t_fin), t_inicio + 0.1)
+t_min_ss = (t_inicio + 0.5) if (pert_sin_fin or es_peralte) else (t_fin_eff + 0.5)
+
+
+def perturbacion_activa(t_actual: float) -> bool:
+    if t_actual < t_inicio:
+        return False
+    if t_fin_eff is None:
+        return True
+    return t_actual <= t_fin_eff
 
 
 def calcular_perturbacion(t_actual: float) -> float:
     if tipo_pert == "Viento lateral (Crosswinds)":
-        return amp_pert if (t_inicio <= t_actual <= t_fin_eff) else 0.0
+        return amp_pert if perturbacion_activa(t_actual) else 0.0
     if tipo_pert == "Peralte o pendiente transversal de la calzada":
-        return amp_pert if (t_actual >= t_inicio) else 0.0
+        if pert_sin_fin:
+            return amp_pert if (t_actual >= t_inicio) else 0.0
+        return amp_pert if perturbacion_activa(t_actual) else 0.0
     if tipo_pert == "Irregularidades del asfalto":
-        if t_inicio <= t_actual <= t_fin_eff:
+        if perturbacion_activa(t_actual):
             tm = t_actual - t_inicio
             perfil = (
                 0.65
@@ -422,19 +500,16 @@ def calcular_perturbacion(t_actual: float) -> float:
             )
             return amp_pert * perfil
         return 0.0
-    if tipo_pert == "Intervención del conductor":
-        if t_inicio <= t_actual <= t_fin_eff:
-            tm = t_actual - t_inicio
-            return amp_pert * 1.25 * float(np.sin(np.pi * tm / dur_pert))
-        return 0.0
     if tipo_pert == "Viento Acelerado":
-        tm = t_actual - t_inicio
-        return 0.15 * amp_pert * (tm ** 2)
+        if perturbacion_activa(t_actual):
+            tm = t_actual - t_inicio
+            return 0.15 * amp_pert * (tm ** 2)
+        return 0.0
     return 0.0
 
 
 def avanzar_paso():
-    if len(sim["t"]) >= MAX_SAMPLES:
+    if len(sim["t"]) >= MAX_SAMPLES or sim.get("falla_desborde", False):
         return
 
     k_step = sim["k_step"]
@@ -490,6 +565,32 @@ def avanzar_paso():
         if abs(e_k) <= 0.001 or cruzo_cero:
             sim["flag_zero_t"] = t_k
 
+    # Detección de FALLA diferenciada: perturbación infinita vs. falla de guiado / inestabilidad
+    if t_k >= t_inicio and sim["flag_falla_t"] is None:
+        falla_sin_fin = (pert_sin_fin and abs(amp_pert) > 0.0)
+        salio_carril = (abs(y_k) >= 0.30)
+        no_estabiliza = (
+            (not pert_sin_fin)
+            and (t_fin_eff is not None)
+            and (t_k >= t_fin_eff + 8.0)
+            and (sim["flag_ss_t"] is None)
+            and (abs(y_k) > 0.03)
+        )
+
+        if falla_sin_fin:
+            sim["flag_falla_t"] = t_k
+            sim["falla_tipo"] = "infinita"
+            sim["falla_motivo"] = (
+                f"Perturbación permanente sin finalización ({tipo_pert}, t fin → ∞): "
+                "se replica una condición de falla continua desde t inicio."
+            )
+        elif salio_carril or no_estabiliza:
+            sim["flag_falla_t"] = t_k
+            sim["falla_tipo"] = "guiado"
+            sim["falla_motivo"] = (
+                "El vehículo salió del carril (±0,30 m) o el sistema no logra estabilizar."
+            )
+
     sim["t"].append(t_k)
     sim["r"].append(r_k)
     sim["y"].append(y_k)
@@ -502,7 +603,7 @@ def avanzar_paso():
     sim["desvio_max"] = max(sim["desvio_max"], abs(y_k))
     sim["torque_pico"] = max(sim["torque_pico"], abs(u_k))
 
-    if sim["flag_ss_t"] is None and t_k >= t_min_ss and len(sim["y"]) >= 50:
+    if sim["flag_ss_t"] is None and sim["flag_falla_t"] is None and t_k >= t_min_ss and len(sim["y"]) >= 50:
         y_rec = sim["y"][-50:]
         var_paso = float(np.max(np.abs(np.diff(y_rec))))
         rango_rec = max(y_rec) - min(y_rec)
@@ -519,6 +620,14 @@ def avanzar_paso():
     dy = vx * psi_k + p_k * dt * 10.0
     y_next = y_k + dy * dt
 
+    if not np.isfinite(y_next) or abs(y_next) > 1e4:
+        sim["falla_desborde"] = True
+        if sim["flag_falla_t"] is None:
+            sim["flag_falla_t"] = t_k
+            sim["falla_tipo"] = "infinita" if pert_sin_fin else "guiado"
+            sim["falla_motivo"] = "Divergencia hacia infinito: desbordamiento numérico por inestabilidad del sistema."
+        return
+
     sim["y_k"] = y_next
     sim["psi_k"] = psi_next
     sim["delta_k"] = delta_next
@@ -534,9 +643,10 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-# Contenedores dinámicos (Métricas -> Flags de régimen -> Gráficas -> Navegador temporal al pausar)
+# Contenedores dinámicos (Métricas -> Flags de régimen -> Aviso de falla -> Gráficas -> Navegador temporal al pausar)
 metrics_placeholder = st.empty()
 flags_placeholder = st.empty()
+falla_placeholder = st.empty()
 plot_placeholder = st.empty()
 
 
@@ -546,14 +656,32 @@ def render_metrics_and_flags(idx_fin: int, es_final_finito: bool = False):
     desvio_max = sim["desvio_max"]
     torque_pico = sim["torque_pico"]
     en_carril = desvio_max < 0.30
+    en_falla = sim["flag_falla_t"] is not None
+    falla_tipo = sim.get("falla_tipo")
 
     titulo_error = "Error Instantáneo e(t)"
     delta_error = f"t = {t_actual:.1f} s | Ref: 0.00 m"
 
-    estado_texto = "ESTABLE (En carril)" if en_carril else "CRÍTICO (Pisa línea)"
-    estado_delta = "Dentro de carril" if en_carril else "Excede límite"
-    estado_delta_color = "#15803d" if en_carril else "#b91c1c"
-    estado_val_color = "#000000" if en_carril else "#991b1b"
+    if en_falla and falla_tipo == "infinita":
+        estado_texto = "FALLA (Perturbación ∞)"
+        estado_delta = f"Falla continua desde t = {sim['flag_falla_t']:.2f} s"
+        estado_delta_color = "#b91c1c"
+        estado_val_color = "#991b1b"
+    elif en_falla:
+        estado_texto = "FALLA DE GUIADO"
+        estado_delta = f"Inestabilidad desde t = {sim['flag_falla_t']:.2f} s"
+        estado_delta_color = "#b45309"
+        estado_val_color = "#92400e"
+    elif en_carril:
+        estado_texto = "ESTABLE (En carril)"
+        estado_delta = "Dentro de carril"
+        estado_delta_color = "#15803d"
+        estado_val_color = "#000000"
+    else:
+        estado_texto = "CRÍTICO (Pisa línea)"
+        estado_delta = "Excede límite"
+        estado_delta_color = "#b91c1c"
+        estado_val_color = "#991b1b"
 
     metrics_placeholder.markdown(
         f"""
@@ -590,6 +718,12 @@ def render_metrics_and_flags(idx_fin: int, es_final_finito: bool = False):
             f"<span><strong>Flag Estado Estable (e<sub>ss</sub>):</strong> Alcanzado</span>"
             f"<span class='flag-badge'>Instante t = {sim['flag_ss_t']:.2f} s</span>"
         )
+    elif en_falla:
+        ss_class = "flag-pill"
+        ss_texto = (
+            f"<span><strong>Flag Estado Estable (e<sub>ss</sub>):</strong> No alcanzado (Falla)</span>"
+            f"<span class='flag-badge' style='color:#991b1b !important;'>Sistema divergente</span>"
+        )
     else:
         ss_class = "flag-pill"
         ss_texto = (
@@ -620,16 +754,46 @@ def render_metrics_and_flags(idx_fin: int, es_final_finito: bool = False):
         unsafe_allow_html=True
     )
 
+    # Aviso destacado de FALLA diferenciado por tipo (rojo: perturbación infinita | ámbar: falla de guiado / inestabilidad)
+    if en_falla and falla_tipo == "infinita":
+        falla_placeholder.markdown(
+            f"""
+            <div class="falla-banner">
+                <span><strong>AVISO DE FALLA — PERTURBACIÓN INFINITA (t = {sim['flag_falla_t']:.2f} s):</strong> {sim['falla_motivo']}</span>
+                <span style="white-space:nowrap; margin-left:12px;"><strong>FALLA (t fin → ∞)</strong></span>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+    elif en_falla:
+        falla_placeholder.markdown(
+            f"""
+            <div class="falla-banner-guiado">
+                <span><strong>FALLA DE GUIADO / INESTABILIDAD (t = {sim['flag_falla_t']:.2f} s):</strong> {sim['falla_motivo']}</span>
+                <span style="white-space:nowrap; margin-left:12px;"><strong>FALLA DE GUIADO</strong></span>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+    else:
+        falla_placeholder.empty()
 
-# --- CONFIGURACIÓN BASE DE GRÁFICAS (7 SUBPLOTS INDEPENDIENTES) ---
-fig, axs = plt.subplots(7, 1, figsize=(11, alto_fig), sharex=True)
+
+# --- CONFIGURACIÓN BASE DE GRÁFICAS (7 SUBPLOTS INDEPENDIENTES PROPORCIONADOS) ---
+fig, axs = plt.subplots(
+    7,
+    1,
+    figsize=(11, alto_fig),
+    sharex=True,
+    gridspec_kw={"height_ratios": [0.65, 1.90, 1.15, 1.35, 1.05, 1.05, 1.05]},
+)
 
 r_lim = 0.15
-y_lim = 0.36
-fb_lim = 0.36
+y_lim = 0.18 if auto_y_pos else 0.36
+fb_lim = 0.18 if auto_y_pos else 0.36
 e_lim = 0.15
-uctrl_lim = 0.60
-u_lim = 0.60
+uctrl_lim = 0.50
+u_lim = 0.50
 p_lim = 0.60
 
 # 1. Valor de Referencia (Posición Deseada = 0 m)
@@ -642,10 +806,10 @@ axs[0].tick_params(labelsize=7.5)
 axs[0].grid(True, alpha=0.35, linestyle='--')
 
 # 2. Posición Lateral Real
-(line_y,) = axs[1].plot([], [], label=r'Posición real $\theta_o(t)$ [m]', color='#1f77b4', linewidth=1.7)
-(dot_y,) = axs[1].plot([], [], 'o', color='#1f77b4', markersize=4.5)
+(line_y,) = axs[1].plot([], [], label=r'Posición real $\theta_o(t)$ [m]', color='#1f77b4', linewidth=2.1)
+(dot_y,) = axs[1].plot([], [], 'o', color='#1f77b4', markersize=5.0)
 axs[1].axhline(0.0, linestyle='--', color='black', linewidth=0.9, alpha=0.6)
-axs[1].axhspan(-banda_muerta, banda_muerta, color='green', alpha=0.15, label=f'Banda nominal (±{banda_muerta:.2f} m)')
+axs[1].axhspan(-banda_muerta, banda_muerta, color='green', alpha=0.15, label=f'Zona de error admisible (±{banda_muerta:.2f} m)')
 axs[1].axhline(0.30, color='red', linestyle=':', linewidth=1.1, label='Límite carril (±0.30 m)')
 axs[1].axhline(-0.30, color='red', linestyle=':', linewidth=1.1)
 axs[1].set_ylim(-y_lim, y_lim)
@@ -692,7 +856,8 @@ axs[5].tick_params(labelsize=7.5)
 axs[5].grid(True, alpha=0.35, linestyle='--')
 
 # 7. Intensidad de Perturbación Externa
-(line_p,) = axs[6].plot([], [], label=tipo_pert, color='#ff7f0e', linewidth=1.5)
+etiqueta_pert = f"{tipo_pert} (FALLA: t fin → ∞)" if pert_sin_fin else tipo_pert
+(line_p,) = axs[6].plot([], [], label=etiqueta_pert, color='#ff7f0e', linewidth=1.5)
 (dot_p,) = axs[6].plot([], [], 'o', color='#ff7f0e', markersize=4.5)
 axs[6].axhline(0.0, linestyle='--', color='black', linewidth=0.9, alpha=0.6)
 axs[6].set_ylim(-p_lim, p_lim)
@@ -704,18 +869,34 @@ axs[6].grid(True, alpha=0.35, linestyle='--')
 # Cursores verticales en los 7 gráficos
 vlines = [ax.axvline(0.0, color='#64748b', linestyle='-.', linewidth=0.9, alpha=0.6) for ax in axs]
 
-# Líneas de referencia para Flags (Estado Estable y Error = 0) en los 7 gráficos
+# Líneas de referencia para Flags (Estado Estable, Error = 0 y Falla) en los 7 gráficos
 flag_ss_lines = [ax.axvline(0.0, color='#16a34a', linestyle='--', linewidth=1.1, alpha=0.8, visible=False) for ax in axs]
 flag_zero_lines = [ax.axvline(0.0, color='#0284c7', linestyle='--', linewidth=1.1, alpha=0.8, visible=False) for ax in axs]
+flag_falla_lines = [ax.axvline(0.0, color='#dc2626', linestyle='-', linewidth=1.5, alpha=0.9, visible=False) for ax in axs]
 flag_ss_lines[3].set_label("Flag Estado Estable")
 flag_zero_lines[3].set_label("Flag Error = 0")
+flag_falla_lines[1].set_label("Falla (Divergencia)")
 
-# Referencias visuales para t_inicio y t_fin
-refs_tiempo = [t_inicio] if es_peralte else [t_inicio, t_fin]
+falla_text_mpl = axs[1].text(
+    0.985,
+    0.88,
+    "",
+    transform=axs[1].transAxes,
+    ha="right",
+    va="top",
+    fontsize=8.2,
+    fontweight="bold",
+    color="#991b1b",
+    bbox=dict(boxstyle="round,pad=0.3", facecolor="#fef2f2", edgecolor="#dc2626", linewidth=1.2),
+    visible=False,
+)
+
+# Referencias visuales para t_inicio y t_fin (si t_fin está definido)
+refs_tiempo = [t_inicio] if (t_fin_eff is None) else [t_inicio, t_fin_eff]
 for ax in axs:
     ax.axvline(t_inicio, color='#ff7f0e', linestyle=':', linewidth=0.9, alpha=0.55)
-    if not es_peralte:
-        ax.axvline(t_fin, color='#ff7f0e', linestyle=':', linewidth=0.9, alpha=0.55)
+    if t_fin_eff is not None:
+        ax.axvline(t_fin_eff, color='#ff7f0e', linestyle=':', linewidth=0.9, alpha=0.55)
 
 
 def actualizar_xticks(x_min: float, x_max: float, paso_forzado: float | None = None):
@@ -746,6 +927,8 @@ def actualizar_xticks(x_min: float, x_max: float, paso_forzado: float | None = N
         refs_dinamicas.append(sim["flag_ss_t"])
     if sim["flag_zero_t"] is not None:
         refs_dinamicas.append(sim["flag_zero_t"])
+    if sim["flag_falla_t"] is not None:
+        refs_dinamicas.append(sim["flag_falla_t"])
 
     valid_refs = [float(rv) for rv in refs_dinamicas if x_min <= rv <= x_max]
     x_ticks = [bt for bt in base_ticks if all(abs(bt - rv) >= min_gap for rv in valid_refs)]
@@ -759,17 +942,21 @@ def actualizar_xticks(x_min: float, x_max: float, paso_forzado: float | None = N
 
 actualizar_xticks(0.0, T_total)
 
+# Mostrar números del eje X (tiempo) en los 7 gráficos
+for ax in axs:
+    ax.tick_params(axis='x', labelbottom=True, labelsize=7.3)
+
 # Configuración de referencias (leyendas) para no tapar los datos
 if pos_leyenda == "Exterior derecha (no tapa gráficos)":
     for ax in axs:
         ax.legend(loc='center left', bbox_to_anchor=(1.01, 0.5), fontsize=6.8, frameon=True, facecolor='#fafafa', edgecolor='#dddddd')
-    plt.subplots_adjust(left=0.07, right=0.73, top=0.97, bottom=0.06, hspace=0.22)
+    plt.subplots_adjust(left=0.07, right=0.73, top=0.97, bottom=0.06, hspace=0.40)
 elif pos_leyenda == "Superior":
     for ax in axs:
         ax.legend(loc='lower left', bbox_to_anchor=(0.0, 1.02), ncol=3, fontsize=6.5, frameon=False)
-    plt.subplots_adjust(left=0.07, right=0.98, top=0.94, bottom=0.06, hspace=0.40)
+    plt.subplots_adjust(left=0.07, right=0.98, top=0.94, bottom=0.06, hspace=0.58)
 else:
-    plt.subplots_adjust(left=0.07, right=0.98, top=0.97, bottom=0.06, hspace=0.22)
+    plt.subplots_adjust(left=0.07, right=0.98, top=0.97, bottom=0.06, hspace=0.40)
 
 
 def render_frame(
@@ -817,34 +1004,79 @@ def render_frame(
         for ln in flag_zero_lines:
             ln.set_xdata([sim["flag_zero_t"], sim["flag_zero_t"]])
             ln.set_visible(x_min <= sim["flag_zero_t"] <= x_max)
+    if sim["flag_falla_t"] is not None:
+        es_guiado = (sim.get("falla_tipo") == "guiado")
+        color_linea_f = "#d97706" if es_guiado else "#dc2626"
+        color_texto_f = "#92400e" if es_guiado else "#991b1b"
+        color_fondo_f = "#fffbeb" if es_guiado else "#fef2f2"
+        txt_box_f = (
+            f"FALLA DE GUIADO / INESTABILIDAD (t = {sim['flag_falla_t']:.2f} s)"
+            if es_guiado
+            else f"FALLA: PERTURBACIÓN ∞ (t = {sim['flag_falla_t']:.2f} s)"
+        )
+        for ln in flag_falla_lines:
+            ln.set_color(color_linea_f)
+            ln.set_xdata([sim["flag_falla_t"], sim["flag_falla_t"]])
+            ln.set_visible(x_min <= sim["flag_falla_t"] <= x_max)
+        falla_text_mpl.set_text(txt_box_f)
+        falla_text_mpl.set_color(color_texto_f)
+        falla_text_mpl.set_bbox(
+            dict(boxstyle="round,pad=0.3", facecolor=color_fondo_f, edgecolor=color_linea_f, linewidth=1.2)
+        )
+        falla_text_mpl.set_visible(True)
+    else:
+        falla_text_mpl.set_visible(False)
 
-    # Ampliar dinámicamente los límites verticales si algún pico supera la escala actual
+    # Ajustar dinámicamente los límites verticales a la ventana visible para ver bien el detalle
     if y_arr:
-        y_req = max(0.36, max(abs(v) for v in y_arr) * 1.15)
-        fb_req = max(0.36, max(abs(v) for v in fb_arr) * 1.15)
-        e_req = max(0.15, max(abs(v) for v in e_arr) * 1.15)
-        uctrl_req = max(0.60, max(abs(v) for v in uctrl_arr) * 1.15)
-        u_req = max(0.60, max(abs(v) for v in u_arr) * 1.15)
-        p_req = max(0.60, max(abs(v) for v in p_arr) * 1.15)
+        peak_y = max(abs(v) for v in y_arr)
+        peak_fb = max(abs(v) for v in fb_arr)
+        peak_e = max(abs(v) for v in e_arr)
+        peak_uctrl = max(abs(v) for v in uctrl_arr)
+        peak_u = max(abs(v) for v in u_arr)
+        peak_p = max(abs(v) for v in p_arr)
 
-        if y_req > y_lim:
-            y_lim = y_req
+        if auto_y_pos:
+            y_min_floor = 0.36 if peak_y >= 0.24 else 0.04
+            fb_min_floor = 0.36 if peak_fb >= 0.24 else 0.04
+            y_lim = max(y_min_floor, peak_y * 1.25)
+            fb_lim = max(fb_min_floor, peak_fb * 1.25)
+            e_lim = max(0.03, peak_e * 1.25)
+            uctrl_lim = max(0.20, peak_uctrl * 1.25)
+            u_lim = max(0.20, peak_u * 1.25)
+            p_lim = max(0.25, peak_p * 1.25)
             axs[1].set_ylim(-y_lim, y_lim)
-        if fb_req > fb_lim:
-            fb_lim = fb_req
             axs[2].set_ylim(-fb_lim, fb_lim)
-        if e_req > e_lim:
-            e_lim = e_req
             axs[3].set_ylim(-e_lim, e_lim)
-        if uctrl_req > uctrl_lim:
-            uctrl_lim = uctrl_req
             axs[4].set_ylim(-uctrl_lim, uctrl_lim)
-        if u_req > u_lim:
-            u_lim = u_req
             axs[5].set_ylim(-u_lim, u_lim)
-        if p_req > p_lim:
-            p_lim = p_req
             axs[6].set_ylim(-p_lim, p_lim)
+        else:
+            y_req = max(0.36, peak_y * 1.15)
+            fb_req = max(0.36, peak_fb * 1.15)
+            e_req = max(0.15, peak_e * 1.15)
+            uctrl_req = max(0.60, peak_uctrl * 1.15)
+            u_req = max(0.60, peak_u * 1.15)
+            p_req = max(0.60, peak_p * 1.15)
+
+            if y_req > y_lim:
+                y_lim = y_req
+                axs[1].set_ylim(-y_lim, y_lim)
+            if fb_req > fb_lim:
+                fb_lim = fb_req
+                axs[2].set_ylim(-fb_lim, fb_lim)
+            if e_req > e_lim:
+                e_lim = e_req
+                axs[3].set_ylim(-e_lim, e_lim)
+            if uctrl_req > uctrl_lim:
+                uctrl_lim = uctrl_req
+                axs[4].set_ylim(-uctrl_lim, uctrl_lim)
+            if u_req > u_lim:
+                u_lim = u_req
+                axs[5].set_ylim(-u_lim, u_lim)
+            if p_req > p_lim:
+                p_lim = p_req
+                axs[6].set_ylim(-p_lim, p_lim)
 
     if mostrar_cursor and t_arr:
         t_cur = sim["t"][-1]
@@ -894,13 +1126,14 @@ def render_plotly_interactivo(x_min: float, x_max: float, es_final_finito: bool 
     u_all = sim["u"]
     p_all = sim["p"]
 
-    altura_px = 760 if tamano_graf == "Ajustar a pantalla (Compacta)" else (960 if tamano_graf == "Mediana" else 1220)
+    altura_px = 960 if tamano_graf == "Ajustar a pantalla (Compacta)" else (1180 if tamano_graf == "Mediana" else 1460)
 
     fig_p = make_subplots(
         rows=7,
         cols=1,
         shared_xaxes=True,
-        vertical_spacing=0.035
+        vertical_spacing=0.052,
+        row_heights=[0.08, 0.24, 0.14, 0.16, 0.13, 0.13, 0.12]
     )
 
     # 1. Valor de Referencia
@@ -950,19 +1183,46 @@ def render_plotly_interactivo(x_min: float, x_max: float, es_final_finito: bool 
 
     # 7. Perturbación Externa
     fig_p.add_trace(
-        go.Scatter(x=t_all, y=p_all, name=tipo_pert, line=dict(color="#ff7f0e", width=1.8)),
+        go.Scatter(x=t_all, y=p_all, name=etiqueta_pert, line=dict(color="#ff7f0e", width=1.8)),
         row=7, col=1
     )
 
-    # Líneas verticales de referencia (t_inicio, t_fin, flags)
+    es_guiado_p = (sim.get("falla_tipo") == "guiado")
+    color_falla_p = "#d97706" if es_guiado_p else "#dc2626"
+
+    # Líneas verticales de referencia (t_inicio, t_fin, flags y falla)
     for row_idx in range(1, 8):
         fig_p.add_vline(x=t_inicio, line_dash="dot", line_color="rgba(255,127,14,0.65)", line_width=1, row=row_idx, col=1)
-        if not es_peralte:
-            fig_p.add_vline(x=t_fin, line_dash="dot", line_color="rgba(255,127,14,0.65)", line_width=1, row=row_idx, col=1)
+        if t_fin_eff is not None:
+            fig_p.add_vline(x=t_fin_eff, line_dash="dot", line_color="rgba(255,127,14,0.65)", line_width=1, row=row_idx, col=1)
         if sim["flag_ss_t"] is not None:
             fig_p.add_vline(x=sim["flag_ss_t"], line_dash="dash", line_color="#16a34a", line_width=1.3, row=row_idx, col=1)
         if sim["flag_zero_t"] is not None:
             fig_p.add_vline(x=sim["flag_zero_t"], line_dash="dash", line_color="#0284c7", line_width=1.3, row=row_idx, col=1)
+        if sim["flag_falla_t"] is not None:
+            fig_p.add_vline(x=sim["flag_falla_t"], line_dash="solid", line_color=color_falla_p, line_width=1.6, row=row_idx, col=1)
+
+    if sim["flag_falla_t"] is not None:
+        txt_p = (
+            f"<b>FALLA DE GUIADO / INESTABILIDAD (t = {sim['flag_falla_t']:.2f} s)</b>"
+            if es_guiado_p
+            else f"<b>FALLA: PERTURBACIÓN ∞ (t = {sim['flag_falla_t']:.2f} s)</b>"
+        )
+        fig_p.add_annotation(
+            x=0.99,
+            y=0.92,
+            xref="x2 domain",
+            yref="y2 domain",
+            text=txt_p,
+            showarrow=False,
+            xanchor="right",
+            yanchor="top",
+            bgcolor="#fffbeb" if es_guiado_p else "#fef2f2",
+            bordercolor=color_falla_p,
+            borderwidth=1.5,
+            borderpad=4,
+            font=dict(color="#92400e" if es_guiado_p else "#991b1b", size=11),
+        )
 
     estilo_eje = dict(
         gridcolor="#cbd5e1",
@@ -976,8 +1236,18 @@ def render_plotly_interactivo(x_min: float, x_max: float, es_final_finito: bool 
         zerolinecolor="#94a3b8",
     )
 
+    i_ini_p = max(0, int(np.floor(x_min / dt)) - 1)
+    i_fin_p = min(n_hist, int(np.ceil(x_max / dt)) + 2)
+    y_vis_seg = y_all[i_ini_p:i_fin_p] or y_all
+    peak_y_p = max(abs(v) for v in y_vis_seg) if y_vis_seg else 0.15
+    y_range_p = (
+        max(0.36 if peak_y_p >= 0.24 else 0.04, peak_y_p * 1.25)
+        if auto_y_pos
+        else max(0.36, peak_y_p * 1.15)
+    )
+
     fig_p.update_yaxes(title_text="Ref. [m]", range=[-0.15, 0.15], row=1, col=1, **estilo_eje)
-    fig_p.update_yaxes(title_text="Posición [m]", row=2, col=1, **estilo_eje)
+    fig_p.update_yaxes(title_text="Posición [m]", range=[-y_range_p, y_range_p], row=2, col=1, **estilo_eje)
     fig_p.update_yaxes(title_text="Retroalim. [m]", row=3, col=1, **estilo_eje)
     fig_p.update_yaxes(title_text="Error [m]", row=4, col=1, **estilo_eje)
     fig_p.update_yaxes(title_text="Ctrl. PID [Nm]", row=5, col=1, **estilo_eje)
@@ -985,8 +1255,8 @@ def render_plotly_interactivo(x_min: float, x_max: float, es_final_finito: bool 
     fig_p.update_yaxes(title_text="Perturbación", row=7, col=1, **estilo_eje)
 
     for row_idx in range(1, 7):
-        fig_p.update_xaxes(range=[x_min, x_max], row=row_idx, col=1, **estilo_eje)
-    fig_p.update_xaxes(title_text="Tiempo [s]", range=[x_min, x_max], row=7, col=1, **estilo_eje)
+        fig_p.update_xaxes(range=[x_min, x_max], showticklabels=True, row=row_idx, col=1, **estilo_eje)
+    fig_p.update_xaxes(title_text="Tiempo [s]", range=[x_min, x_max], showticklabels=True, row=7, col=1, **estilo_eje)
 
     mostrar_leyenda = (pos_leyenda != "Ocultar")
     leyenda_cfg = (
@@ -1050,7 +1320,7 @@ paso_muestras, pausa_seg = config_vel[velocidad_anim]
 if simulacion_infinita:
     if st.session_state["sim_running"]:
         st.sidebar.success("Simulando en tiempo real — presione **Frenar** para pausar y recorrer el historial.")
-        while len(sim["t"]) < MAX_SAMPLES:
+        while len(sim["t"]) < MAX_SAMPLES and not sim.get("falla_desborde", False):
             for _ in range(paso_muestras):
                 avanzar_paso()
             t_cur = sim["t"][-1]
@@ -1058,6 +1328,9 @@ if simulacion_infinita:
             x_max = max(T_total, t_cur)
             render_frame(x_min, x_max, mostrar_cursor=True)
             time.sleep(pausa_seg)
+        if sim.get("falla_desborde", False):
+            st.session_state["sim_running"] = False
+            st.rerun()
     else:
         st.sidebar.info("Simulación detenida — utilice el deslizador debajo del gráfico para recorrer el historial.")
         if not sim["t"]:

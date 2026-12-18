@@ -846,7 +846,7 @@ axs[4].axhline(0.0, linestyle='--', color='black', linewidth=0.9, alpha=0.6)
 axs[4].axhline(torque_max, color='#dc2626', linestyle=':', linewidth=1.0, label=f'Saturación EPS (±{torque_max:.1f} Nm)')
 axs[4].axhline(-torque_max, color='#dc2626', linestyle=':', linewidth=1.0)
 axs[4].set_ylim(-uctrl_lim, uctrl_lim)
-axs[4].set_ylabel(r'Mando $u_{PID}[kT]$ [Nm]', fontsize=7.4, fontweight='bold')
+axs[4].set_ylabel('Ctrl. PID [Nm]', fontsize=7.4, fontweight='bold')
 axs[4].tick_params(labelsize=7.5)
 axs[4].grid(True, alpha=0.35, linestyle='--')
 
@@ -1265,7 +1265,7 @@ def render_plotly_interactivo(x_min: float, x_max: float, es_final_finito: bool 
     fig_p.update_yaxes(title_text="Posición θo(t) [m]", range=[-y_range_p, y_range_p], fixedrange=True, row=2, col=1, **estilo_eje)
     fig_p.update_yaxes(title_text="Retroalim. b[kT] [m]", range=[-fb_range_p, fb_range_p], fixedrange=True, row=3, col=1, **estilo_eje)
     fig_p.update_yaxes(title_text="Error e[kT] [m]", range=[-e_range_p, e_range_p], fixedrange=True, row=4, col=1, **estilo_eje)
-    fig_p.update_yaxes(title_text="Mando u_PID[kT] [Nm]", range=[-uctrl_range_p, uctrl_range_p], fixedrange=True, row=5, col=1, **estilo_eje)
+    fig_p.update_yaxes(title_text="Ctrl. PID [Nm]", range=[-uctrl_range_p, uctrl_range_p], fixedrange=True, row=5, col=1, **estilo_eje)
     fig_p.update_yaxes(title_text="Torque u(t) [Nm]", range=[-u_range_p, u_range_p], fixedrange=True, row=6, col=1, **estilo_eje)
     fig_p.update_yaxes(title_text="Perturb. θd(t)", range=[-p_range_p, p_range_p], fixedrange=True, row=7, col=1, **estilo_eje)
 

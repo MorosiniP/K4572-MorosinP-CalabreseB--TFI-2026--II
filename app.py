@@ -184,8 +184,8 @@ VALORES_CASO_1 = {
     "tipo_pert": "Viento lateral (Crosswinds)",
     "amp_pert": 0.45,
     "slider_pert": 0.45,
-    "t_inicio": 4.0,
-    "t_fin": 7.0,
+    "t_inicio": 2.0,
+    "t_fin": 5.0,
     "dt_d": 0.01,
     "dt_i": 0.03,
     "Kp1": 0.25,
@@ -257,15 +257,13 @@ def reiniciar_simulacion(correr: bool = True):
     st.session_state["sim_state"] = crear_estado_simulacion()
     st.session_state["sim_running"] = correr
     st.session_state.pop("ventana_inicio_slider", None)
+    st.session_state.pop("ver_todo_chk", None)
 
 
 def pausar_simulacion():
     st.session_state["sim_running"] = False
-    sim = st.session_state.get("sim_state")
-    if sim and sim["t"]:
-        t_max = sim["t"][-1]
-        t_win = float(st.session_state.get("T_total", 10.0))
-        st.session_state["ventana_inicio_slider"] = max(0.0, round(t_max - t_win, 2))
+    st.session_state["ver_todo_chk"] = True
+    st.session_state["ventana_inicio_slider"] = 0.0
 
 
 def reanudar_simulacion():
@@ -280,7 +278,7 @@ def restaurar_caso_1():
 
 # Callbacks para sincronizar slider y number_input de perturbación
 def sync_num_to_slider():
-    st.session_state["slider_pert"] = float(np.clip(st.session_state["amp_pert"], -1.5, 1.5))
+    st.session_state["slider_pert"] = float(np.clip(st.session_state["amp_pert"], -3.0, 3.0))
 
 
 def sync_slider_to_num():
@@ -288,16 +286,20 @@ def sync_slider_to_num():
 
 
 # --- BARRA LATERAL: TABLERO DE CONTROL ---
-st.sidebar.markdown("### Escenarios de Ensayo")
+st.sidebar.markdown("### Control de Simulación")
+col_btn1, col_btn2 = st.sidebar.columns(2)
+col_btn1.button("Reanudar", on_click=reanudar_simulacion, use_container_width=True)
+col_btn2.button("Frenar", on_click=pausar_simulacion, use_container_width=True)
+st.sidebar.button(
+    "Reiniciar desde t = 0",
+    on_click=lambda: reiniciar_simulacion(correr=True),
+    use_container_width=True
+)
 st.sidebar.button(
     "Restaurar Caso 1 (Nominal)",
     help="Restablece todos los parámetros por defecto de la cátedra para el Caso 1 (Nominal).",
     on_click=restaurar_caso_1,
     use_container_width=True
-)
-st.sidebar.info(
-    "**Caso 1 (Nominal):** Valores por defecto $\\rightarrow$ El vehículo absorbe la ráfaga de viento lateral "
-    "sin tocar la línea de $0,30\\text{ m}$ y vuelve al centro de forma estable."
 )
 
 st.sidebar.header("Parámetros de Operación")
@@ -416,15 +418,6 @@ velocidad_anim = st.sidebar.select_slider(
     disabled=not (animar_evolucion or simulacion_infinita)
 )
 
-col_btn1, col_btn2 = st.sidebar.columns(2)
-col_btn1.button("Reanudar", on_click=reanudar_simulacion, use_container_width=True)
-col_btn2.button("Frenar", on_click=pausar_simulacion, use_container_width=True)
-st.sidebar.button(
-    "Reiniciar desde t = 0",
-    on_click=lambda: reiniciar_simulacion(correr=True),
-    use_container_width=True
-)
-
 tamano_graf = st.sidebar.radio(
     "Tamaño de gráficas:",
     ["Ajustar a pantalla (Compacta)", "Mediana", "Ampliada"],
@@ -451,7 +444,12 @@ pos_leyenda = st.sidebar.selectbox(
     index=0
 )
 
-# --- DETECCIÓN DE CAMBIO DE PARÁMETROS FÍSICOS ---
+# --- GESTIÓN DE ESTADO AL MODIFICAR PARÁMETROS ---
+# En simulación infinita (continua), cambiar parámetros (ej. Ki, Kp, Kd, perturbación)
+# NO reinicia el gráfico: se aplica a partir del instante actual al continuar/reanudar.
+# Solo se reinicia al cambiar de modo (finito/infinito), al cambiar el arranque inicial,
+# al modificar parámetros en modo finito, o al presionar "Reiniciar desde t = 0".
+firma_estructura = (simulacion_infinita, transitorio_arranque)
 firma_params = (
     vx_kmh, tipo_pert, amp_pert, t_inicio, t_fin,
     Kp1, Kp2, Kp3, Ki, Kd, banda_muerta, dt_d, dt_i,
@@ -459,11 +457,17 @@ firma_params = (
 )
 if "firma_params" not in st.session_state:
     st.session_state["firma_params"] = firma_params
+    st.session_state["firma_estructura"] = firma_estructura
     if "sim_state" not in st.session_state:
         st.session_state["sim_state"] = crear_estado_simulacion()
-elif st.session_state["firma_params"] != firma_params:
+else:
+    cambio_estructura = (st.session_state.get("firma_estructura") != firma_estructura)
+    cambio_params = (st.session_state["firma_params"] != firma_params)
+    st.session_state["firma_estructura"] = firma_estructura
     st.session_state["firma_params"] = firma_params
-    reiniciar_simulacion(correr=True)
+
+    if cambio_estructura or (not simulacion_infinita and cambio_params):
+        reiniciar_simulacion(correr=True)
 
 if "sim_state" not in st.session_state:
     st.session_state["sim_state"] = crear_estado_simulacion()
@@ -659,7 +663,7 @@ def render_metrics_and_flags(idx_fin: int, es_final_finito: bool = False):
     en_falla = sim["flag_falla_t"] is not None
     falla_tipo = sim.get("falla_tipo")
 
-    titulo_error = "Error Instantáneo e(t)"
+    titulo_error = "Error Instantáneo e[kT]"
     delta_error = f"t = {t_actual:.1f} s | Ref: 0.00 m"
 
     if en_falla and falla_tipo == "infinita":
@@ -797,11 +801,11 @@ u_lim = 0.50
 p_lim = 0.60
 
 # 1. Valor de Referencia (Posición Deseada = 0 m)
-(line_r,) = axs[0].plot([], [], label=r'Referencia $\theta_i(t) = 0$ m', color='#111827', linewidth=1.6)
+(line_r,) = axs[0].plot([], [], label=r'Referencia $\theta_i[kT] = 0$ [m]', color='#111827', linewidth=1.6)
 (dot_r,) = axs[0].plot([], [], 'o', color='#111827', markersize=4.5)
 axs[0].set_xlim(0, T_total)
 axs[0].set_ylim(-r_lim, r_lim)
-axs[0].set_ylabel('Ref. [m]', fontsize=7.8, fontweight='bold')
+axs[0].set_ylabel(r'Ref. $\theta_i[kT]$ [m]', fontsize=7.4, fontweight='bold')
 axs[0].tick_params(labelsize=7.5)
 axs[0].grid(True, alpha=0.35, linestyle='--')
 
@@ -813,55 +817,55 @@ axs[1].axhspan(-banda_muerta, banda_muerta, color='green', alpha=0.15, label=f'Z
 axs[1].axhline(0.30, color='red', linestyle=':', linewidth=1.1, label='Límite carril (±0.30 m)')
 axs[1].axhline(-0.30, color='red', linestyle=':', linewidth=1.1)
 axs[1].set_ylim(-y_lim, y_lim)
-axs[1].set_ylabel('Posición [m]', fontsize=7.8, fontweight='bold')
+axs[1].set_ylabel(r'Posición $\theta_o(t)$ [m]', fontsize=7.4, fontweight='bold')
 axs[1].tick_params(labelsize=7.5)
 axs[1].grid(True, alpha=0.35, linestyle='--')
 
 # 3. Señal de Retroalimentación (Medida por Cámara R242)
-(line_fb,) = axs[2].plot([], [], label=r'Retroalimentación $b(t) = \theta_o(t - \tau_{cam})$ [m]', color='#0d9488', linewidth=1.6)
+(line_fb,) = axs[2].plot([], [], label=r'Retroalimentación $b[kT]$ [m]', color='#0d9488', linewidth=1.6)
 (dot_fb,) = axs[2].plot([], [], 'o', color='#0d9488', markersize=4.5)
 axs[2].axhline(0.0, linestyle='--', color='black', linewidth=0.9, alpha=0.6)
 axs[2].set_ylim(-fb_lim, fb_lim)
-axs[2].set_ylabel('Retroalim. [m]', fontsize=7.8, fontweight='bold')
+axs[2].set_ylabel(r'Retroalim. $b[kT]$ [m]', fontsize=7.4, fontweight='bold')
 axs[2].tick_params(labelsize=7.5)
 axs[2].grid(True, alpha=0.35, linestyle='--')
 
 # 4. Señal de Error
-(line_e,) = axs[3].plot([], [], label=r'Error $e(t)$ [m]', color='#d62728', linewidth=1.5)
+(line_e,) = axs[3].plot([], [], label=r'Error $e[kT]$ [m]', color='#d62728', linewidth=1.5)
 (dot_e,) = axs[3].plot([], [], 'o', color='#d62728', markersize=4.5)
 axs[3].axhline(0.0, linestyle='--', color='black', linewidth=0.9, alpha=0.6)
 axs[3].set_ylim(-e_lim, e_lim)
-axs[3].set_ylabel('Error [m]', fontsize=7.8, fontweight='bold')
+axs[3].set_ylabel(r'Error $e[kT]$ [m]', fontsize=7.4, fontweight='bold')
 axs[3].tick_params(labelsize=7.5)
 axs[3].grid(True, alpha=0.35, linestyle='--')
 
 # 5. Señal del Controlador PID (Salida cruda antes de saturación)
-(line_uctrl,) = axs[4].plot([], [], label=r'Señal controlador $u_{PID}(t)$ [Nm]', color='#2563eb', linewidth=1.5)
+(line_uctrl,) = axs[4].plot([], [], label=r'Mando PID $u_{PID}[kT]$ [Nm]', color='#2563eb', linewidth=1.5)
 (dot_uctrl,) = axs[4].plot([], [], 'o', color='#2563eb', markersize=4.5)
 axs[4].axhline(0.0, linestyle='--', color='black', linewidth=0.9, alpha=0.6)
 axs[4].axhline(torque_max, color='#dc2626', linestyle=':', linewidth=1.0, label=f'Saturación EPS (±{torque_max:.1f} Nm)')
 axs[4].axhline(-torque_max, color='#dc2626', linestyle=':', linewidth=1.0)
 axs[4].set_ylim(-uctrl_lim, uctrl_lim)
-axs[4].set_ylabel('Ctrl. PID [Nm]', fontsize=7.8, fontweight='bold')
+axs[4].set_ylabel(r'Mando $u_{PID}[kT]$ [Nm]', fontsize=7.4, fontweight='bold')
 axs[4].tick_params(labelsize=7.5)
 axs[4].grid(True, alpha=0.35, linestyle='--')
 
 # 6. Torque Corrector EPS (Salida del bloque actuador saturado)
-(line_u,) = axs[5].plot([], [], label=r'Torque corrector EPS $u(t)$ [Nm]', color='#9467bd', linewidth=1.5)
+(line_u,) = axs[5].plot([], [], label=r'Torque EPS $u(t)$ [Nm]', color='#9467bd', linewidth=1.5)
 (dot_u,) = axs[5].plot([], [], 'o', color='#9467bd', markersize=4.5)
 axs[5].axhline(0.0, linestyle='--', color='black', linewidth=0.9, alpha=0.6)
 axs[5].set_ylim(-u_lim, u_lim)
-axs[5].set_ylabel('Torque [Nm]', fontsize=7.8, fontweight='bold')
+axs[5].set_ylabel(r'Torque $u(t)$ [Nm]', fontsize=7.4, fontweight='bold')
 axs[5].tick_params(labelsize=7.5)
 axs[5].grid(True, alpha=0.35, linestyle='--')
 
 # 7. Intensidad de Perturbación Externa
-etiqueta_pert = f"{tipo_pert} (FALLA: t fin → ∞)" if pert_sin_fin else tipo_pert
+etiqueta_pert = f"Perturbación θd(t): {tipo_pert} (FALLA: t fin → ∞)" if pert_sin_fin else f"Perturbación θd(t): {tipo_pert}"
 (line_p,) = axs[6].plot([], [], label=etiqueta_pert, color='#ff7f0e', linewidth=1.5)
 (dot_p,) = axs[6].plot([], [], 'o', color='#ff7f0e', markersize=4.5)
 axs[6].axhline(0.0, linestyle='--', color='black', linewidth=0.9, alpha=0.6)
 axs[6].set_ylim(-p_lim, p_lim)
-axs[6].set_ylabel('Perturbación', fontsize=7.8, fontweight='bold')
+axs[6].set_ylabel(r'Perturb. $\theta_d(t)$', fontsize=7.4, fontweight='bold')
 axs[6].set_xlabel('Tiempo [s]', fontsize=8.5, fontweight='bold')
 axs[6].tick_params(labelsize=7.5)
 axs[6].grid(True, alpha=0.35, linestyle='--')
@@ -950,13 +954,13 @@ for ax in axs:
 if pos_leyenda == "Exterior derecha (no tapa gráficos)":
     for ax in axs:
         ax.legend(loc='center left', bbox_to_anchor=(1.01, 0.5), fontsize=6.8, frameon=True, facecolor='#fafafa', edgecolor='#dddddd')
-    plt.subplots_adjust(left=0.07, right=0.73, top=0.97, bottom=0.06, hspace=0.40)
+    plt.subplots_adjust(left=0.09, right=0.73, top=0.97, bottom=0.06, hspace=0.40)
 elif pos_leyenda == "Superior":
     for ax in axs:
         ax.legend(loc='lower left', bbox_to_anchor=(0.0, 1.02), ncol=3, fontsize=6.5, frameon=False)
-    plt.subplots_adjust(left=0.07, right=0.98, top=0.94, bottom=0.06, hspace=0.58)
+    plt.subplots_adjust(left=0.09, right=0.98, top=0.94, bottom=0.06, hspace=0.58)
 else:
-    plt.subplots_adjust(left=0.07, right=0.98, top=0.97, bottom=0.06, hspace=0.40)
+    plt.subplots_adjust(left=0.09, right=0.98, top=0.97, bottom=0.06, hspace=0.40)
 
 
 def render_frame(
@@ -1138,7 +1142,7 @@ def render_plotly_interactivo(x_min: float, x_max: float, es_final_finito: bool 
 
     # 1. Valor de Referencia
     fig_p.add_trace(
-        go.Scatter(x=t_all, y=r_all, name="Referencia θi(t) = 0 [m]", line=dict(color="#111827", width=1.8)),
+        go.Scatter(x=t_all, y=r_all, name="Referencia θi[kT] = 0 [m]", line=dict(color="#111827", width=1.8)),
         row=1, col=1
     )
 
@@ -1157,13 +1161,13 @@ def render_plotly_interactivo(x_min: float, x_max: float, es_final_finito: bool 
 
     # 3. Señal de Retroalimentación
     fig_p.add_trace(
-        go.Scatter(x=t_all, y=fb_all, name="Retroalimentación b(t) [m]", line=dict(color="#0d9488", width=1.8)),
+        go.Scatter(x=t_all, y=fb_all, name="Retroalimentación b[kT] [m]", line=dict(color="#0d9488", width=1.8)),
         row=3, col=1
     )
 
     # 4. Señal de Error
     fig_p.add_trace(
-        go.Scatter(x=t_all, y=e_all, name="Error e(t) [m]", line=dict(color="#d62728", width=1.8)),
+        go.Scatter(x=t_all, y=e_all, name="Error e[kT] [m]", line=dict(color="#d62728", width=1.8)),
         row=4, col=1
     )
 
@@ -1171,7 +1175,7 @@ def render_plotly_interactivo(x_min: float, x_max: float, es_final_finito: bool 
     fig_p.add_hline(y=torque_max, line_dash="dot", line_color="#dc2626", line_width=1.1, row=5, col=1)
     fig_p.add_hline(y=-torque_max, line_dash="dot", line_color="#dc2626", line_width=1.1, row=5, col=1)
     fig_p.add_trace(
-        go.Scatter(x=t_all, y=uctrl_all, name="Señal controlador u_PID(t) [Nm]", line=dict(color="#2563eb", width=1.8)),
+        go.Scatter(x=t_all, y=uctrl_all, name="Mando PID u_PID[kT] [Nm]", line=dict(color="#2563eb", width=1.8)),
         row=5, col=1
     )
 
@@ -1238,25 +1242,36 @@ def render_plotly_interactivo(x_min: float, x_max: float, es_final_finito: bool 
 
     i_ini_p = max(0, int(np.floor(x_min / dt)) - 1)
     i_fin_p = min(n_hist, int(np.ceil(x_max / dt)) + 2)
-    y_vis_seg = y_all[i_ini_p:i_fin_p] or y_all
-    peak_y_p = max(abs(v) for v in y_vis_seg) if y_vis_seg else 0.15
-    y_range_p = (
-        max(0.36 if peak_y_p >= 0.24 else 0.04, peak_y_p * 1.25)
-        if auto_y_pos
-        else max(0.36, peak_y_p * 1.15)
-    )
 
-    fig_p.update_yaxes(title_text="Ref. [m]", range=[-0.15, 0.15], row=1, col=1, **estilo_eje)
-    fig_p.update_yaxes(title_text="Posición [m]", range=[-y_range_p, y_range_p], row=2, col=1, **estilo_eje)
-    fig_p.update_yaxes(title_text="Retroalim. [m]", row=3, col=1, **estilo_eje)
-    fig_p.update_yaxes(title_text="Error [m]", row=4, col=1, **estilo_eje)
-    fig_p.update_yaxes(title_text="Ctrl. PID [Nm]", row=5, col=1, **estilo_eje)
-    fig_p.update_yaxes(title_text="Torque [Nm]", row=6, col=1, **estilo_eje)
-    fig_p.update_yaxes(title_text="Perturbación", row=7, col=1, **estilo_eje)
+    def calc_rango_y(arr_all: list[float], piso: float, minimo_carril: bool = False) -> float:
+        seg = arr_all[i_ini_p:i_fin_p] or arr_all
+        pico = max((abs(v) for v in seg), default=piso)
+        if minimo_carril and not auto_y_pos:
+            return max(0.36, pico * 1.15)
+        if minimo_carril and pico >= 0.24:
+            return max(0.36, pico * 1.25)
+        return max(piso, pico * 1.25)
+
+    y_range_p = calc_rango_y(y_all, 0.04, minimo_carril=True)
+    fb_range_p = calc_rango_y(fb_all, 0.04, minimo_carril=True)
+    e_range_p = calc_rango_y(e_all, 0.03)
+    uctrl_range_p = calc_rango_y(uctrl_all, 0.20)
+    u_range_p = calc_rango_y(u_all, 0.20)
+    p_range_p = calc_rango_y(p_all, 0.25)
+
+    # fixedrange=True en eje Y: al usar la rueda del mouse o arrastrar, solo se hace zoom/desplazamiento
+    # en el eje del tiempo (X), manteniendo los 7 ejes Y siempre proporcionados y centrados.
+    fig_p.update_yaxes(title_text="Ref. θi[kT] [m]", range=[-0.15, 0.15], fixedrange=True, row=1, col=1, **estilo_eje)
+    fig_p.update_yaxes(title_text="Posición θo(t) [m]", range=[-y_range_p, y_range_p], fixedrange=True, row=2, col=1, **estilo_eje)
+    fig_p.update_yaxes(title_text="Retroalim. b[kT] [m]", range=[-fb_range_p, fb_range_p], fixedrange=True, row=3, col=1, **estilo_eje)
+    fig_p.update_yaxes(title_text="Error e[kT] [m]", range=[-e_range_p, e_range_p], fixedrange=True, row=4, col=1, **estilo_eje)
+    fig_p.update_yaxes(title_text="Mando u_PID[kT] [Nm]", range=[-uctrl_range_p, uctrl_range_p], fixedrange=True, row=5, col=1, **estilo_eje)
+    fig_p.update_yaxes(title_text="Torque u(t) [Nm]", range=[-u_range_p, u_range_p], fixedrange=True, row=6, col=1, **estilo_eje)
+    fig_p.update_yaxes(title_text="Perturb. θd(t)", range=[-p_range_p, p_range_p], fixedrange=True, row=7, col=1, **estilo_eje)
 
     for row_idx in range(1, 7):
-        fig_p.update_xaxes(range=[x_min, x_max], showticklabels=True, row=row_idx, col=1, **estilo_eje)
-    fig_p.update_xaxes(title_text="Tiempo [s]", range=[x_min, x_max], showticklabels=True, row=7, col=1, **estilo_eje)
+        fig_p.update_xaxes(range=[max(0.0, x_min), x_max], minallowed=0.0, showticklabels=True, row=row_idx, col=1, **estilo_eje)
+    fig_p.update_xaxes(title_text="Tiempo [s]", range=[max(0.0, x_min), x_max], minallowed=0.0, showticklabels=True, row=7, col=1, **estilo_eje)
 
     mostrar_leyenda = (pos_leyenda != "Ocultar")
     leyenda_cfg = (
@@ -1288,7 +1303,7 @@ def render_plotly_interactivo(x_min: float, x_max: float, es_final_finito: bool 
     fig_p.update_layout(
         template="plotly_white",
         height=altura_px,
-        margin=dict(l=60, r=20 if pos_leyenda != "Exterior derecha (no tapa gráficos)" else 205, t=35, b=45),
+        margin=dict(l=80, r=20 if pos_leyenda != "Exterior derecha (no tapa gráficos)" else 230, t=35, b=45),
         plot_bgcolor="#ffffff",
         paper_bgcolor="#ffffff",
         font=dict(color="#000000", size=11),
@@ -1353,8 +1368,10 @@ if simulacion_infinita:
                 st.session_state["ir_instante_input"] = round(float(sim["flag_ss_t"]), 2)
                 ir_a_instante(float(sim["flag_ss_t"]))
 
+        if "ver_todo_chk" not in st.session_state:
+            st.session_state["ver_todo_chk"] = True
         col_nav1, col_nav2, col_nav3, col_nav4 = st.columns([3.2, 1.3, 1.3, 1.2])
-        ver_todo = col_nav4.checkbox("Ver todo", value=False, key="ver_todo_chk")
+        ver_todo = col_nav4.checkbox("Ver todo", key="ver_todo_chk")
 
         if "ir_instante_input" not in st.session_state:
             st.session_state["ir_instante_input"] = round(

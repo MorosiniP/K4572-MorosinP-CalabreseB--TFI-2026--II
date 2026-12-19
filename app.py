@@ -259,6 +259,7 @@ def reiniciar_simulacion(correr: bool = True):
     st.session_state.pop("ventana_inicio_slider", None)
     st.session_state.pop("ver_todo_chk", None)
     st.session_state["grafico_detalle_sel"] = "Todos (7)"
+    st.session_state["modo_comparar_2"] = False
 
 
 def pausar_simulacion():
@@ -266,11 +267,13 @@ def pausar_simulacion():
     st.session_state["ver_todo_chk"] = True
     st.session_state["ventana_inicio_slider"] = 0.0
     st.session_state["grafico_detalle_sel"] = "Todos (7)"
+    st.session_state["modo_comparar_2"] = False
 
 
 def reanudar_simulacion():
     st.session_state["sim_running"] = True
     st.session_state["grafico_detalle_sel"] = "Todos (7)"
+    st.session_state["modo_comparar_2"] = False
 
 
 def restaurar_caso_1():
@@ -1327,8 +1330,7 @@ def render_plotly_interactivo(x_min: float, x_max: float, es_final_finito: bool 
     )
 
 
-OPCIONES_DETALLE_GRAF = [
-    "Todos (7)",
+OPCIONES_SENALES = [
     "Referencia",
     "Posición",
     "Retroalimentación",
@@ -1337,6 +1339,87 @@ OPCIONES_DETALLE_GRAF = [
     "Torque",
     "Perturbación",
 ]
+
+OPCIONES_DETALLE_GRAF = ["Todos (7)"] + OPCIONES_SENALES
+
+
+def obtener_mapa_senales() -> dict:
+    return {
+        "Referencia": (sim["r"], "Referencia θi[kT] = 0 [m]", "Ref. [m]", "#111827", 0.15),
+        "Posición": (sim["y"], "Posición real θo(t) [m]", "Posición [m]", "#1f77b4", 0.02),
+        "Retroalimentación": (sim["y_fb"], "Retroalimentación [kT] [m]", "Retroalim. [m]", "#0d9488", 0.02),
+        "Error": (sim["e"], "Error e[kT] [m]", "Error [m]", "#d62728", 0.02),
+        "Ctrl. PID": (sim["u_ctrl"], "Mando PID u_PID[kT] [Nm]", "Ctrl. PID [Nm]", "#2563eb", 0.15),
+        "Torque": (sim["u"], "Torque EPS u(t) [Nm]", "Torque [Nm]", "#9467bd", 0.15),
+        "Perturbación": (sim["p"], etiqueta_pert, "Perturbación", "#ff7f0e", 0.20),
+    }
+
+
+def _agregar_senal_a_plotly(
+    fig_obj,
+    seleccion: str,
+    x_min: float,
+    x_max: float,
+    row_idx: int | None = None,
+):
+    n_hist = len(sim["t"])
+    t_all = sim["t"]
+    datos, nombre_traza, titulo_y, color_traza, piso_y = obtener_mapa_senales()[seleccion]
+
+    i_ini_p = max(0, int(np.floor(x_min / dt)) - 1)
+    i_fin_p = min(n_hist, int(np.ceil(x_max / dt)) + 2)
+    seg = datos[i_ini_p:i_fin_p] or datos
+    y_min_seg = min(seg)
+    y_max_seg = max(seg)
+    amplitud = max(y_max_seg - y_min_seg, piso_y)
+    margen = amplitud * 0.18
+    rango_y = [y_min_seg - margen, y_max_seg + margen]
+
+    kw_row = {"row": row_idx, "col": 1} if row_idx is not None else {}
+
+    if seleccion == "Posición":
+        fig_obj.add_hrect(
+            y0=-banda_muerta,
+            y1=banda_muerta,
+            fillcolor="rgba(34, 197, 94, 0.14)",
+            line_width=0,
+            **kw_row,
+        )
+        fig_obj.add_hline(y=0.0, line_dash="dash", line_color="black", line_width=1, **kw_row)
+        fig_obj.add_hline(y=0.30, line_dash="dot", line_color="red", line_width=1.2, **kw_row)
+        fig_obj.add_hline(y=-0.30, line_dash="dot", line_color="red", line_width=1.2, **kw_row)
+    elif seleccion == "Ctrl. PID":
+        fig_obj.add_hline(y=0.0, line_dash="dash", line_color="black", line_width=1, **kw_row)
+        fig_obj.add_hline(y=torque_max, line_dash="dot", line_color="#dc2626", line_width=1.1, **kw_row)
+        fig_obj.add_hline(y=-torque_max, line_dash="dot", line_color="#dc2626", line_width=1.1, **kw_row)
+    else:
+        fig_obj.add_hline(y=0.0, line_dash="dash", line_color="black", line_width=1, **kw_row)
+
+    fig_obj.add_trace(
+        go.Scatter(
+            x=t_all,
+            y=datos,
+            name=nombre_traza,
+            line=dict(color=color_traza, width=2.4),
+            hovertemplate="t = %{x:.2f} s<br>" + titulo_y + " = %{y:.5f}<extra></extra>",
+        ),
+        **kw_row,
+    )
+
+    es_guiado_p = (sim.get("falla_tipo") == "guiado")
+    color_falla_p = "#d97706" if es_guiado_p else "#dc2626"
+
+    fig_obj.add_vline(x=t_inicio, line_dash="dot", line_color="rgba(255,127,14,0.75)", line_width=1.2, **kw_row)
+    if t_fin_eff is not None:
+        fig_obj.add_vline(x=t_fin_eff, line_dash="dot", line_color="rgba(255,127,14,0.75)", line_width=1.2, **kw_row)
+    if sim["flag_ss_t"] is not None:
+        fig_obj.add_vline(x=sim["flag_ss_t"], line_dash="dash", line_color="#16a34a", line_width=1.4, **kw_row)
+    if sim["flag_zero_t"] is not None:
+        fig_obj.add_vline(x=sim["flag_zero_t"], line_dash="dash", line_color="#0284c7", line_width=1.4, **kw_row)
+    if sim["flag_falla_t"] is not None:
+        fig_obj.add_vline(x=sim["flag_falla_t"], line_dash="solid", line_color=color_falla_p, line_width=1.8, **kw_row)
+
+    return nombre_traza, titulo_y, rango_y
 
 
 def render_plotly_individual(seleccion: str, x_min: float, x_max: float, es_final_finito: bool = False):
@@ -1348,69 +1431,12 @@ def render_plotly_individual(seleccion: str, x_min: float, x_max: float, es_fina
     if n_hist == 0:
         return
 
-    t_all = sim["t"]
-    mapa_senales = {
-        "Referencia": (sim["r"], "Referencia θi[kT] = 0 [m]", "Ref. [m]", "#111827", 0.15),
-        "Posición": (sim["y"], "Posición real θo(t) [m]", "Posición [m]", "#1f77b4", 0.02),
-        "Retroalimentación": (sim["y_fb"], "Retroalimentación [kT] [m]", "Retroalim. [m]", "#0d9488", 0.02),
-        "Error": (sim["e"], "Error e[kT] [m]", "Error [m]", "#d62728", 0.02),
-        "Ctrl. PID": (sim["u_ctrl"], "Mando PID u_PID[kT] [Nm]", "Ctrl. PID [Nm]", "#2563eb", 0.15),
-        "Torque": (sim["u"], "Torque EPS u(t) [Nm]", "Torque [Nm]", "#9467bd", 0.15),
-        "Perturbación": (sim["p"], etiqueta_pert, "Perturbación", "#ff7f0e", 0.20),
-    }
-
-    datos, nombre_traza, titulo_y, color_traza, piso_y = mapa_senales[seleccion]
-
-    i_ini_p = max(0, int(np.floor(x_min / dt)) - 1)
-    i_fin_p = min(n_hist, int(np.ceil(x_max / dt)) + 2)
-    seg = datos[i_ini_p:i_fin_p] or datos
-    y_min_seg = min(seg)
-    y_max_seg = max(seg)
-    amplitud = max(y_max_seg - y_min_seg, piso_y)
-    margen = amplitud * 0.18
-    rango_y = [y_min_seg - margen, y_max_seg + margen]
-
     fig_ind = go.Figure()
+    nombre_traza, titulo_y, rango_y = _agregar_senal_a_plotly(fig_ind, seleccion, x_min, x_max, row_idx=None)
 
-    if seleccion == "Posición":
-        fig_ind.add_hrect(
-            y0=-banda_muerta,
-            y1=banda_muerta,
-            fillcolor="rgba(34, 197, 94, 0.14)",
-            line_width=0,
-        )
-        fig_ind.add_hline(y=0.0, line_dash="dash", line_color="black", line_width=1)
-        fig_ind.add_hline(y=0.30, line_dash="dot", line_color="red", line_width=1.2)
-        fig_ind.add_hline(y=-0.30, line_dash="dot", line_color="red", line_width=1.2)
-    elif seleccion == "Ctrl. PID":
-        fig_ind.add_hline(y=0.0, line_dash="dash", line_color="black", line_width=1)
-        fig_ind.add_hline(y=torque_max, line_dash="dot", line_color="#dc2626", line_width=1.1)
-        fig_ind.add_hline(y=-torque_max, line_dash="dot", line_color="#dc2626", line_width=1.1)
-    else:
-        fig_ind.add_hline(y=0.0, line_dash="dash", line_color="black", line_width=1)
-
-    fig_ind.add_trace(
-        go.Scatter(
-            x=t_all,
-            y=datos,
-            name=nombre_traza,
-            line=dict(color=color_traza, width=2.4),
-            hovertemplate="t = %{x:.2f} s<br>Valor = %{y:.5f}<extra></extra>",
-        )
-    )
-
-    es_guiado_p = (sim.get("falla_tipo") == "guiado")
-    color_falla_p = "#d97706" if es_guiado_p else "#dc2626"
-
-    fig_ind.add_vline(x=t_inicio, line_dash="dot", line_color="rgba(255,127,14,0.75)", line_width=1.2)
-    if t_fin_eff is not None:
-        fig_ind.add_vline(x=t_fin_eff, line_dash="dot", line_color="rgba(255,127,14,0.75)", line_width=1.2)
-    if sim["flag_ss_t"] is not None:
-        fig_ind.add_vline(x=sim["flag_ss_t"], line_dash="dash", line_color="#16a34a", line_width=1.4)
-    if sim["flag_zero_t"] is not None:
-        fig_ind.add_vline(x=sim["flag_zero_t"], line_dash="dash", line_color="#0284c7", line_width=1.4)
     if sim["flag_falla_t"] is not None:
-        fig_ind.add_vline(x=sim["flag_falla_t"], line_dash="solid", line_color=color_falla_p, line_width=1.8)
+        es_guiado_p = (sim.get("falla_tipo") == "guiado")
+        color_falla_p = "#d97706" if es_guiado_p else "#dc2626"
         txt_p = (
             f"<b>FALLA DE GUIADO / INESTABILIDAD (t = {sim['flag_falla_t']:.2f} s)</b>"
             if es_guiado_p
@@ -1485,6 +1511,97 @@ def render_plotly_individual(seleccion: str, x_min: float, x_max: float, es_fina
     )
 
 
+def render_plotly_comparar(sel_sup: str, sel_inf: str, x_min: float, x_max: float, es_final_finito: bool = False):
+    if not PLOTLY_DISPONIBLE:
+        render_frame(x_min, x_max, mostrar_cursor=False, es_final_finito=es_final_finito)
+        return
+
+    n_hist = len(sim["t"])
+    if n_hist == 0:
+        return
+
+    mapa = obtener_mapa_senales()
+    titulo_sup = mapa[sel_sup][1]
+    titulo_inf = mapa[sel_inf][1]
+
+    fig_cmp = make_subplots(
+        rows=2,
+        cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.11,
+        subplot_titles=(titulo_sup, titulo_inf),
+    )
+
+    _, titulo_y_sup, rango_y_sup = _agregar_senal_a_plotly(fig_cmp, sel_sup, x_min, x_max, row_idx=1)
+    _, titulo_y_inf, rango_y_inf = _agregar_senal_a_plotly(fig_cmp, sel_inf, x_min, x_max, row_idx=2)
+
+    if sim["flag_falla_t"] is not None:
+        es_guiado_p = (sim.get("falla_tipo") == "guiado")
+        color_falla_p = "#d97706" if es_guiado_p else "#dc2626"
+        txt_p = (
+            f"<b>FALLA DE GUIADO / INESTABILIDAD (t = {sim['flag_falla_t']:.2f} s)</b>"
+            if es_guiado_p
+            else f"<b>FALLA: PERTURBACIÓN ∞ (t = {sim['flag_falla_t']:.2f} s)</b>"
+        )
+        fig_cmp.add_annotation(
+            x=0.99,
+            y=0.97,
+            xref="x domain",
+            yref="y domain",
+            text=txt_p,
+            showarrow=False,
+            xanchor="right",
+            yanchor="top",
+            bgcolor="#fffbeb" if es_guiado_p else "#fef2f2",
+            bordercolor=color_falla_p,
+            borderwidth=1.5,
+            borderpad=4,
+            font=dict(color="#92400e" if es_guiado_p else "#991b1b", size=11),
+        )
+
+    estilo_eje = dict(
+        gridcolor="#cbd5e1",
+        griddash="dot",
+        showline=True,
+        linecolor="#64748b",
+        linewidth=1,
+        mirror=True,
+        tickfont=dict(color="#000000", size=11),
+        title_font=dict(color="#000000", size=12),
+        zerolinecolor="#94a3b8",
+    )
+
+    fig_cmp.update_xaxes(range=[max(0.0, x_min), x_max], minallowed=0.0, showticklabels=True, row=1, col=1, **estilo_eje)
+    fig_cmp.update_xaxes(title_text="Tiempo [s]", range=[max(0.0, x_min), x_max], minallowed=0.0, showticklabels=True, row=2, col=1, **estilo_eje)
+    fig_cmp.update_yaxes(title_text=titulo_y_sup, range=rango_y_sup, fixedrange=False, row=1, col=1, **estilo_eje)
+    fig_cmp.update_yaxes(title_text=titulo_y_inf, range=rango_y_inf, fixedrange=False, row=2, col=1, **estilo_eje)
+
+    for ann in fig_cmp.layout.annotations:
+        if ann.text in (titulo_sup, titulo_inf):
+            ann.font = dict(color="#0f172a", size=12.5)
+
+    fig_cmp.update_layout(
+        template="plotly_white",
+        height=680,
+        margin=dict(l=75, r=25, t=42, b=48),
+        plot_bgcolor="#ffffff",
+        paper_bgcolor="#ffffff",
+        font=dict(color="#000000", size=11),
+        dragmode="pan",
+        hovermode="x unified",
+        hoverlabel=dict(bgcolor="#ffffff", bordercolor="#64748b", font=dict(color="#000000", size=11.5)),
+        showlegend=False,
+    )
+
+    render_metrics_and_flags(idx_fin=n_hist, es_final_finito=es_final_finito)
+    plot_placeholder.plotly_chart(
+        fig_cmp,
+        theme=None,
+        use_container_width=True,
+        config={"scrollZoom": True, "displaylogo": False},
+    )
+
+
 # --- EJECUCIÓN DE LA SIMULACIÓN O NAVEGACIÓN EN PAUSA ---
 config_vel = {
     "Muy lenta": (20, 0.18),
@@ -1517,22 +1634,62 @@ if simulacion_infinita:
 
         if "grafico_detalle_sel" not in st.session_state or st.session_state["grafico_detalle_sel"] not in OPCIONES_DETALLE_GRAF:
             st.session_state["grafico_detalle_sel"] = "Todos (7)"
+        if "modo_comparar_2" not in st.session_state:
+            st.session_state["modo_comparar_2"] = False
+
+        def on_change_sel_graf():
+            st.session_state["modo_comparar_2"] = False
+
+        def on_click_toggle_comparar():
+            st.session_state["modo_comparar_2"] = not st.session_state["modo_comparar_2"]
 
         with selector_placeholder.container():
-            if hasattr(st, "segmented_control"):
-                sel_graf = st.segmented_control(
-                    "Ampliar gráfico individual en detalle (zoom libre X e Y):",
-                    options=OPCIONES_DETALLE_GRAF,
-                    key="grafico_detalle_sel",
+            col_sel_izq, col_sel_der = st.columns([5.2, 1.3])
+            with col_sel_izq:
+                if hasattr(st, "segmented_control"):
+                    sel_graf = st.segmented_control(
+                        "Ampliar gráfico individual en detalle (zoom libre X e Y):",
+                        options=OPCIONES_DETALLE_GRAF,
+                        key="grafico_detalle_sel",
+                        on_change=on_change_sel_graf,
+                    )
+                    if sel_graf is None:
+                        sel_graf = "Todos (7)"
+                else:
+                    sel_graf = st.radio(
+                        "Ampliar gráfico individual en detalle:",
+                        options=OPCIONES_DETALLE_GRAF,
+                        horizontal=True,
+                        key="grafico_detalle_sel",
+                        on_change=on_change_sel_graf,
+                    )
+            with col_sel_der:
+                st.markdown("<div style='height: 26px;'></div>", unsafe_allow_html=True)
+                en_comparar = bool(st.session_state["modo_comparar_2"])
+                st.button(
+                    "Salir de comparar" if en_comparar else "Comparar 2 gráficos",
+                    type="primary" if en_comparar else "secondary",
+                    on_click=on_click_toggle_comparar,
+                    use_container_width=True,
                 )
-                if sel_graf is None:
-                    sel_graf = "Todos (7)"
-            else:
-                sel_graf = st.radio(
-                    "Ampliar gráfico individual en detalle:",
-                    options=OPCIONES_DETALLE_GRAF,
-                    horizontal=True,
-                    key="grafico_detalle_sel",
+
+            sel_comp_sup = "Referencia"
+            sel_comp_inf = "Posición"
+            if st.session_state["modo_comparar_2"]:
+                if "comp_graf_sup" not in st.session_state:
+                    st.session_state["comp_graf_sup"] = "Referencia"
+                if "comp_graf_inf" not in st.session_state:
+                    st.session_state["comp_graf_inf"] = "Posición"
+                col_c1, col_c2 = st.columns(2)
+                sel_comp_sup = col_c1.selectbox(
+                    "Gráfico superior:",
+                    options=OPCIONES_SENALES,
+                    key="comp_graf_sup",
+                )
+                sel_comp_inf = col_c2.selectbox(
+                    "Gráfico inferior:",
+                    options=OPCIONES_SENALES,
+                    key="comp_graf_inf",
                 )
 
         # Controles de navegación temporal debajo del gráfico (con zoom por rueda del mouse en el gráfico)
@@ -1622,7 +1779,9 @@ if simulacion_infinita:
             )
             x_max_vista = x_min_vista + T_total
 
-        if sel_graf == "Todos (7)":
+        if st.session_state["modo_comparar_2"]:
+            render_plotly_comparar(sel_comp_sup, sel_comp_inf, x_min_vista, x_max_vista)
+        elif sel_graf == "Todos (7)":
             render_plotly_interactivo(x_min_vista, x_max_vista)
         else:
             render_plotly_individual(sel_graf, x_min_vista, x_max_vista)

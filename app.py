@@ -264,7 +264,7 @@ def reiniciar_simulacion(correr: bool = True):
 
 def pausar_simulacion():
     st.session_state["sim_running"] = False
-    st.session_state["ver_todo_chk"] = True
+    st.session_state["ver_todo_chk"] = False
     st.session_state["ventana_inicio_slider"] = 0.0
     st.session_state["grafico_detalle_sel"] = "Todos (7)"
     st.session_state["modo_comparar_2"] = False
@@ -1709,7 +1709,7 @@ if simulacion_infinita:
                 ir_a_instante(float(sim["flag_ss_t"]))
 
         if "ver_todo_chk" not in st.session_state:
-            st.session_state["ver_todo_chk"] = True
+            st.session_state["ver_todo_chk"] = False
         col_nav1, col_nav2, col_nav3, col_nav4 = st.columns([3.2, 1.3, 1.3, 1.2])
         ver_todo = col_nav4.checkbox("Ver todo", key="ver_todo_chk")
 
